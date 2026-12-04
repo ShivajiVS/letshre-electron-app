@@ -725,7 +725,14 @@ const scenarios = [
     async run(ctx) {
       await ctx.untilCalls("getInterviewRules", 1);
       await ctx.click("#ir-agree");
+      // untilCalls only sees main receive the call; Start stays disabled until
+      // the answer reaches the page, and focus() on a disabled button is a no-op.
+      await ctx.until(
+        "!document.querySelector('#btn-start-interview').disabled",
+        "Start Interview to enable"
+      );
       await ctx.q("#btn-start-interview", "(el.focus(), true)");
+      assert.strictEqual(await activeId(ctx), "btn-start-interview");
       await ctx.click("#btn-start-interview");
       await ctx.untilCalls("proceedToInterview", 1);
       await untilOpen(ctx);

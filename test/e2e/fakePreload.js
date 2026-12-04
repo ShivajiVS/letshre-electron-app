@@ -37,6 +37,7 @@ const INVOKE = [
   "devSimulateViolation",
   "getAppList",
   "startProctoring",
+  "submitProctoringLog",
   "getLocale",
   "setLocale",
   "getTranslations",
@@ -63,6 +64,8 @@ const SEND = [
   "acknowledgeViolation",
   "interviewComplete",
   "stopProctoring",
+  "submitPending",
+  "submitSettled",
 ];
 
 // Subscriptions replace the previous listener, as the real bridge does.

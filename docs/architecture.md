@@ -216,7 +216,7 @@ launch ─▶ onReady (src/main/app.js)
    ├─ external display / duplicate-mirror
    ├─ blocked processes launched mid-interview (also checked the moment the agent sees one start)
    ├─ agent deep-scan threats
-   ├─ agent reachability (anti-tamper)
+   ├─ agent reachability (restarted silently, outages logged for review)
    └─ display added/removed → immediate tick (debounced 300ms)
    RECORDING (web app calls startProctoring; chunks upload while recording)
             │  web app signals interviewComplete

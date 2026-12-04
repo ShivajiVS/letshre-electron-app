@@ -44,6 +44,8 @@ function defaults() {
     kill: async () => ({ outcome: "closed" }),
     // image name → true (shows a window) | false (none) | null (can't tell)
     windows: {},
+    health: { running: true, blocked: false, lastExit: null },
+    runningTools: [],
   };
 }
 
@@ -74,6 +76,8 @@ function loadSystemChecks() {
         };
   };
   detectMirroring.checkProcesses = checkProcesses;
+  detectMirroring.findRunning = async (names) =>
+    (fake.runningTools || []).filter((n) => names.includes(n));
   detectMirroring.invalidateProcessCache = () => {
     fake.invalidations += 1;
   };
@@ -96,6 +100,7 @@ function loadSystemChecks() {
       fake.restarts += 1;
       return true;
     },
+    getAgentHealth: () => fake.health,
   });
   stub(STUBBED.screenRecorder, { getRecordingOffsetMs: () => fake.recordingOffsetMs });
   stub(STUBBED.processKiller, {

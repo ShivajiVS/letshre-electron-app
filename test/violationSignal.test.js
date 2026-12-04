@@ -214,6 +214,7 @@ test("every distinct agent threat code is sent, not only the first threat", asyn
         threat("transparent_overlay", "MEDIUM", "Overlay: ghost.exe", "ghost.exe"),
         threat("suspicious_dll", "MEDIUM", "Module in a.exe", "a.exe"),
         threat("suspicious_network", "HIGH", "b.exe connected out", "b.exe"),
+        threat("browser_automation", "HIGH", "driver in c.exe", "c.exe"),
         threat("remote_session", "HIGH", "Remote desktop session"),
       ],
     });
@@ -245,8 +246,15 @@ test("every distinct agent threat code is sent, not only the first threat", asyn
       {
         code: CODE.SUSPICIOUS_ACTIVITY,
         category: "agent",
-        apps: ["a.exe", "b.exe"],
-        event: "Suspicious activity detected: a.exe, b.exe",
+        apps: ["a.exe", "c.exe"],
+        event: "Suspicious activity detected: a.exe, c.exe",
+        severity: "high",
+      },
+      {
+        code: CODE.AI_SIGNAL,
+        category: "agent",
+        apps: ["b.exe"],
+        event: "AI service activity detected: b.exe",
         severity: "high",
       },
       {
@@ -309,7 +317,7 @@ test("an agent threat's own detail never leaves the machine", async () => {
   assert.ok(!sent.includes("alice"), sent);
   assert.deepStrictEqual(
     violations().map((v) => v.event),
-    ["AI tool detected: parakeetai-desktop", "Suspicious activity detected"]
+    ["AI tool detected: parakeetai-desktop", "AI service activity detected"]
   );
 });
 
@@ -347,34 +355,59 @@ test("threats on a scan the agent still calls safe raise nothing", async () => {
   assert.deepStrictEqual(violations(), []);
 });
 
-test("checks that keep failing escalate: agent_unreachable for the agent, check_unverified otherwise", async () => {
+test("display and process checks that keep failing are logged as an outage, never a hard block", async () => {
   h.fake.hdmi = async () => ({ detected: false, status: "indeterminate" });
   h.fake.processes = async () => ({ found: [], status: "indeterminate" });
+  await startSession();
+  await tickTimes(2);
+
+  const sent = violations();
+  assert.deepStrictEqual(
+    sent.map(({ code, category, isHardBlock }) => ({ code, category, isHardBlock })),
+    [
+      { code: CODE.CHECK_UNVERIFIED, category: "hdmi", isHardBlock: false },
+      { code: CODE.CHECK_UNVERIFIED, category: null, isHardBlock: false },
+    ]
+  );
+  assert.deepStrictEqual(
+    sent.map((v) => [v.checkOutage.check, v.checkOutage.phase, v.checkOutage.number]),
+    [
+      ["hdmi", "down", 1],
+      ["process", "down", 1],
+    ]
+  );
+  assert.ok(h.fake.invalidations >= 3, "the process check is retried with a fresh scan");
+
+  h.fake.hdmi = async () => ({ detected: false, status: "clear" });
+  await tickTimes(1);
+  const back = violations().find((v) => v.checkOutage?.phase === "up");
+  assert.strictEqual(back.checkOutage.check, "hdmi");
+  assert.strictEqual(back.isHardBlock, false);
+});
+
+test("an agent that stops answering is restarted and logged, never a hard block", async () => {
   h.fake.status = async () => {
     throw new Error("agent down");
   };
   await startSession();
   await tickTimes(2);
 
+  const sent = violations();
   assert.deepStrictEqual(
-    violations().map(({ code, category }) => ({ code, category })),
-    [
-      { code: CODE.CHECK_UNVERIFIED, category: "hdmi" },
-      { code: CODE.CHECK_UNVERIFIED, category: null },
-      { code: CODE.AGENT_UNREACHABLE, category: "agent" },
-    ]
+    sent.map(({ code, category, isHardBlock }) => ({ code, category, isHardBlock })),
+    [{ code: CODE.AGENT_UNREACHABLE, category: "agent", isHardBlock: false }]
   );
+  assert.strictEqual(sent[0].agentOutage.phase, "down");
+  assert.ok(h.fake.restarts >= 1);
 });
 
-test("an unknown physical monitor count escalates as check_unverified on hdmi", async () => {
-  h.fake.status = async () => agentWith({ physical_monitors: null });
+test("an unknown physical monitor count or a degraded agent is only audited", async () => {
+  h.fake.status = async () => agentWith({ physical_monitors: null, degraded: true });
   await startSession();
   await tickTimes(2);
 
-  assert.deepStrictEqual(
-    violations().map(({ code, category }) => ({ code, category })),
-    [{ code: CODE.CHECK_UNVERIFIED, category: "hdmi" }]
-  );
+  assert.deepStrictEqual(violations(), []);
+  assert.ok(h.checks.getAuditLog().some((e) => e.type === "agent_degraded"));
 });
 
 // ─── Hand-off ────────────────────────────────────────────────────────────────

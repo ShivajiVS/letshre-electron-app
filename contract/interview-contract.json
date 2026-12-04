@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 8,
   "description": "What the desktop app and the interview site promise each other. Source of truth is the app repo; the site keeps a copy in src/contract/. See docs/web-contract.md.",
   "violationCodes": [
     {
@@ -13,6 +13,12 @@
       "treatAs": "strike",
       "neverHardBlock": true,
       "meaning": "An AI assistant is running: on the blocklist (category \"ai\") or found by the agent (\"agent\"). The app closes it when it can (`autoClose`) and re-sends it every 15s while it stays."
+    },
+    {
+      "code": "ai_signal",
+      "treatAs": "strike-warn-first",
+      "neverHardBlock": true,
+      "meaning": "Agent: a window title or a network connection that looks like an AI service. Background software can cause either, so warn first and strike only if it is still there after the held time. Re-sent every 15s while it stays."
     },
     {
       "code": "overlay",
@@ -64,27 +70,27 @@
     },
     {
       "code": "agent_unreachable",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "The security agent didn't answer, or couldn't finish its checks, 3 times in a row."
+      "treatAs": "log-only",
+      "neverHardBlock": true,
+      "meaning": "The security agent stopped answering. The app restarts it silently; never the candidate's fault. Sent when it goes down, when it is back, and once if the interview needs review (down 5 min in total or more than 5 times). Details in `agentOutage`."
     },
     {
       "code": "check_unverified",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "The display (category \"hdmi\") or process (null) check couldn't answer 3 times in a row."
+      "treatAs": "log-only",
+      "neverHardBlock": true,
+      "meaning": "The display (category \"hdmi\") or process (null) check couldn't answer 3 times in a row. Ours, never the candidate's fault: retried every tick and only logged. Sent when it starts, when it answers again, and once if the interview needs review. Details in `checkOutage`."
     },
     {
       "code": "window_minimize",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "The candidate tried to minimize the window (undone)."
+      "treatAs": "log-only",
+      "neverHardBlock": true,
+      "meaning": "The window was minimized and the app restored it. The window can't be minimized and the keys for it are blocked, so this is Windows (or a key that got through while the agent was down)."
     },
     {
       "code": "fullscreen_exit",
-      "treatAs": "soft-then-hard",
-      "neverHardBlock": false,
-      "meaning": "The candidate left fullscreen (undone)."
+      "treatAs": "log-only",
+      "neverHardBlock": true,
+      "meaning": "The window left kiosk fullscreen and the app put it back. The candidate can't do that; Windows does on display changes (sleep/wake, resolution, driver reset)."
     },
     {
       "code": "close_attempt",
@@ -103,6 +109,12 @@
       "treatAs": "site-decides",
       "neverHardBlock": true,
       "meaning": "Windows: the interview window is no longer on the current virtual desktop."
+    },
+    {
+      "code": "launch_link",
+      "treatAs": "log-only",
+      "neverHardBlock": true,
+      "meaning": "A letshyre:// launch link arrived during the interview (a late or repeated launch from the browser). Ignored: the interview isn't reloaded or swapped."
     }
   ],
   "treatAsValues": {
@@ -110,7 +122,9 @@
     "soft-then-hard": "A strike the first time; the app marks a repeat isHardBlock.",
     "strike": "A strike on the site's own limit. isHardBlock is always false.",
     "site-decides": "Never a hard block. The site's own focus tracking already covers it.",
-    "follow-isHardBlock": "Hard when isHardBlock is true, otherwise a strike."
+    "follow-isHardBlock": "Hard when isHardBlock is true, otherwise a strike.",
+    "log-only": "Never a strike or a hard block: record it in the proctoring log. A record with review true flags the interview for a reviewer.",
+    "strike-warn-first": "A warning the first time; a strike if it is still there after the rules' held time. isHardBlock is always false."
   },
   "virtualCameras": {
     "nameKeywords": [
@@ -158,6 +172,9 @@
     "isHardBlock": "boolean: severity high or count >= 2; always false when neverHardBlock",
     "autoClose": "optional; true when the app is closing what it found (blocked_app, ai_tool, renamed_app)",
     "background": "optional; true on a blocked_app browser with no window: log only, no strike",
+    "agentOutage": "agent_unreachable only: {phase: down|up|review, number, startedAt, durationMs (up), outages, totalDownMs, review, cause (down: exited|not_responding|not_running|blocked), exitCode, evidence: string[] (down: focus_lost, running:<tool>)}",
+    "checkOutage": "check_unverified only: {check: hdmi|process, phase: down|up|review, number, startedAt, durationMs (up), outages, totalDownMs, review}",
+    "systemPopup": "optional; focus_lost only: a Windows prompt (UAC, Windows Update, Defender) took focus. Don't count that focus loss.",
     "source": "electron",
     "timestamp": "ISO 8601 UTC",
     "redelivered": "true only on a re-send"

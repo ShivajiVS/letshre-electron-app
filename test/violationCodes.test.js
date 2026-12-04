@@ -37,6 +37,8 @@ test("agent threat types map to their codes, anything else to suspicious_activit
     ai_cheating_tool: CODE.AI_TOOL,
     transparent_overlay: CODE.OVERLAY,
     renamed_blocked_app: CODE.RENAMED_APP,
+    suspicious_network: CODE.AI_SIGNAL,
+    suspicious_window_title: CODE.AI_SIGNAL,
     remote_session: CODE.REMOTE_SESSION,
     virtual_machine: CODE.VIRTUAL_MACHINE,
     virtual_camera: CODE.VIRTUAL_CAMERA,
@@ -97,6 +99,12 @@ test("displays, blocked apps, app threats and leaving the window are left to the
     CODE.MIRRORED_DISPLAY,
     CODE.FOCUS_LOST,
     CODE.VIRTUAL_DESKTOP,
+    CODE.AGENT_UNREACHABLE,
+    CODE.AI_SIGNAL,
+    CODE.CHECK_UNVERIFIED,
+    CODE.WINDOW_MINIMIZE,
+    CODE.FULLSCREEN_EXIT,
+    CODE.LAUNCH_LINK,
   ];
   for (const code of Object.values(CODE)) {
     assert.strictEqual(isStrikeCode(code), siteDecides.includes(code), code);

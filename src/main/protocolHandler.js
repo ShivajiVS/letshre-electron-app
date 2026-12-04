@@ -54,7 +54,7 @@ function buildInterviewUrl(params) {
 
 /**
  * Handles an incoming letshyre:// deep-link.
- * Updates state and optionally redirects the active window.
+ * Before the interview it updates the target; during one it is ignored and logged.
  *
  * @param {string} url - The full letshyre:// URL
  * @param {Electron.BrowserWindow | null} win - Current window reference
@@ -62,6 +62,18 @@ function buildInterviewUrl(params) {
  * @param {(event: string, severity: string, meta?: {code?: string}) => void} onViolation
  */
 function handleIncomingProtocol(url, win, isInterviewActive, onViolation) {
+  if (isInterviewActive) {
+    // A late or repeated launch from the browser, not something the candidate
+    // did in the interview: the running interview is left exactly as it is
+    // (no new session, no reload) and the link is only logged.
+    logger.warn("[protocol] launch link ignored during an active interview");
+    onViolation("Launch link ignored during the interview", "medium", { code: CODE.LAUNCH_LINK });
+    if (win && !win.isDestroyed?.()) {
+      win.focus();
+    }
+    return;
+  }
+
   const params = getParams(url);
   currentAccessToken = params.accessToken || null;
   currentInterviewUrl = buildInterviewUrl(params);
@@ -74,17 +86,8 @@ function handleIncomingProtocol(url, win, isInterviewActive, onViolation) {
     win.restore();
   }
   win.focus();
-
-  if (isInterviewActive) {
-    // Security: mid-interview protocol swap could be an exploit — treat as violation.
-    onViolation("Attempted protocol swap during active interview", "high", {
-      code: CODE.SUSPICIOUS_ACTIVITY,
-    });
-    win.loadURL(getCurrentInterviewUrl());
-  } else {
-    // Still in preflight — silently update the target URL.
-    logger.info("[protocol] updated target interview URL:", currentInterviewUrl);
-  }
+  // Still in preflight — silently update the target URL.
+  logger.info("[protocol] updated target interview URL:", currentInterviewUrl);
 }
 
 /**

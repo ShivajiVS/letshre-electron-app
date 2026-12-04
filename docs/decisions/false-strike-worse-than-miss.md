@@ -13,5 +13,9 @@
 - Redeliveries keep their `id`, so a resend can't count twice.
 - Blocked apps, AI tools, renamed apps, remote sessions and virtual machines found during the interview are strikes, not hard blocks. The app closes the apps it can (`src/detector/liveAppCloser.js`), since the locked-down candidate can't. One that stays strikes again only after the rules' held time, so only the strike limit ends the interview.
 - A browser running with no window (Edge started by Windows) is closed and logged, never struck (`background: true`, `src/detector/windowProbe.js`).
+- What the candidate can't have done is only logged: our own checks failing (`agent_unreachable`, `check_unverified`), the window being minimized or leaving kiosk fullscreen (Windows does that on display changes; the lockdown puts it back), and a launch link arriving mid-interview (ignored, the interview isn't reloaded).
+- A window title or connection that looks like an AI service (`ai_signal`) can come from background software: the site warns first and strikes only if it is still there after the held time.
+- A focus loss to Windows' own prompts (UAC, Windows Update, Defender, crash reports) is marked `systemPopup` and the site doesn't count it (`SYSTEM_POPUPS` in `osLockdown.js`).
+- On the site, a camera that drops out is reopened automatically before `CAMERA_OFF` can strike.
 
 This sits beside [fail-closed](fail-closed.md), not against it: an unanswerable check blocks, but a doubtful finding doesn't end the interview.

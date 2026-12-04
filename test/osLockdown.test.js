@@ -88,6 +88,33 @@ test("Windows: the agent is given the window and the app's pid", async () => {
   });
 });
 
+test("Windows: a focus loss to Windows' own prompt is marked as a system pop-up", async () => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  h = load();
+  const violations = [];
+  h.agent.replies.lockdown_start = { active: true };
+  h.agent.replies.lockdown_poll = () => ({
+    active: true,
+    events: [
+      { type: "focus_lost", process: "Consent.exe" },
+      { type: "focus_lost", process: "MusNotificationUx.exe" },
+    ],
+  });
+  h.lockdown.start(fakeWin(), (event, severity, meta) => violations.push(meta));
+  await flush();
+  mock.timers.tick(500);
+  await flush();
+
+  assert.deepStrictEqual(
+    violations.map((m) => [m.code, m.systemPopup]),
+    [
+      [CODE.FOCUS_LOST, true],
+      [CODE.FOCUS_LOST, true],
+    ]
+  );
+  assert.strictEqual(h.lockdown._internal.isSystemPopup("chrome.exe"), false);
+});
+
 test("Windows: focus and desktop events become violations the site decides on", async () => {
   mock.timers.enable({ apis: ["setInterval"] });
   h = load();

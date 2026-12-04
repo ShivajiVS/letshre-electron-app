@@ -143,6 +143,17 @@ const LIVE_CLOSE_RESET_MS = 20000;
 /** How long a "does this browser have a window" answer is reused. */
 const WINDOW_PROBE_TTL_MS = 10000;
 
+/**
+ * The agent is ours: an outage never strikes the candidate, it is restarted
+ * silently and logged. Down this long in total, or more than this many times,
+ * flags the interview for a reviewer (src/detector/agentOutage.js).
+ */
+const AGENT_OUTAGE_REVIEW_MS = 5 * 60 * 1000;
+const AGENT_OUTAGE_REVIEW_COUNT = 5;
+
+/** A process-killing tool open this soon before an outage is noted as evidence. */
+const AGENT_OUTAGE_FOCUS_WINDOW_MS = 30000;
+
 // Preflight checks run concurrently, each under its own deadline; a missed
 // deadline marks only that check unverified.
 // INVARIANT: PREFLIGHT_RENDERER_TIMEOUT_MS > PREFLIGHT_GLOBAL_DEADLINE_MS.
@@ -478,6 +489,9 @@ module.exports = {
   LIVE_CLOSE_MAX_ATTEMPTS,
   LIVE_CLOSE_RESET_MS,
   WINDOW_PROBE_TTL_MS,
+  AGENT_OUTAGE_REVIEW_MS,
+  AGENT_OUTAGE_REVIEW_COUNT,
+  AGENT_OUTAGE_FOCUS_WINDOW_MS,
   PREFLIGHT_HDMI_DEADLINE_MS,
   PREFLIGHT_PROCESS_DEADLINE_MS,
   PREFLIGHT_AGENT_DEADLINE_MS,

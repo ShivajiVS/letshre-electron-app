@@ -320,11 +320,14 @@ test("agent threats are grouped by code, closable only when every one has a PID 
     { category: "agent", code: "remote_session", apps: [], closable: false },
     {
       category: "agent",
+      code: "ai_signal",
+      apps: [{ process: "x.exe", name: "x.exe", pid: 5 }],
+      closable: true,
+    },
+    {
+      category: "agent",
       code: "suspicious_activity",
-      apps: [
-        { process: "x.exe", name: "x.exe", pid: 5 },
-        { process: "y.exe", name: "y.exe" },
-      ],
+      apps: [{ process: "y.exe", name: "y.exe" }],
       closable: false,
     },
   ]);

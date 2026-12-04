@@ -223,6 +223,7 @@
   // Agent findings read better by what was found than as "Deep System Scan".
   const CODE_TITLES = {
     ai_tool: ["preflightResults.threatAiTool", "AI assistant app"],
+    ai_signal: ["preflightResults.threatAiTool", "AI assistant app"],
     overlay: ["preflightResults.threatOverlay", "Hidden screen overlay"],
     renamed_app: ["preflightResults.threatRenamedApp", "Renamed blocked app"],
     remote_session: ["preflightResults.threatRemoteSession", "Remote desktop session"],

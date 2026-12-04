@@ -14,6 +14,7 @@ const {
   PRE_PROCEED_INTERVAL_MS,
   AGENT_RESTART_AFTER_FAILURES,
   MAX_UNACKED_VIOLATIONS,
+  AGENT_OUTAGE_FOCUS_WINDOW_MS,
 } = require("../shared/constants");
 const {
   CODE,
@@ -27,7 +28,7 @@ const {
 const crypto = require("crypto");
 const { detectHDMIWindows } = require("./hdmiDetector");
 const detectMirroring = require("./mirrorDetector");
-const { checkProcesses, invalidateProcessCache } = require("./mirrorDetector");
+const { checkProcesses, invalidateProcessCache, findRunning } = require("./mirrorDetector");
 const {
   PASS,
   FAIL,
@@ -47,12 +48,14 @@ const {
   isAgentReady,
   isAgentBlocked,
   restartAgent,
+  getAgentHealth,
 } = require("../main/agentManager");
 const logger = require("../main/logger");
 const preflightTelemetry = require("../main/preflightTelemetry");
 const processKiller = require("../main/processKiller");
 const { hasVisibleWindow, invalidateWindowProbe } = require("./windowProbe");
 const { createLiveAppCloser } = require("./liveAppCloser");
+const { createAgentOutageTracker } = require("./agentOutage");
 
 const violationCache = new Map(); // event key → last-fired timestamp
 const violationEscalation = new Map(); // event key → total fire count
@@ -88,40 +91,215 @@ let _appliedTickSeq = 0;
 /** Latest live-monitor result; null until its first tick after a scan. */
 let _live = null;
 
-// Consecutive "indeterminate" results per check during a session. A check that
-// keeps failing can't vouch for the system, so it escalates to a violation.
+// Consecutive "indeterminate" results per check during a session.
 const indeterminateStreak = new Map(); // check key → consecutive indeterminate count
+const firstIndeterminateAt = new Map(); // check key → when the current streak began
 
-/** Check id reported with each escalation; the process check spans several. */
-const ESCALATION_CATEGORY = { hdmi: "hdmi", mirror: "hdmi", agent: "agent", process: null };
+/** Check id reported with each outage; the process check spans several. */
+const ESCALATION_CATEGORY = { hdmi: "hdmi", process: null };
+
+// The display and process checks are this app's own. One that keeps failing is
+// our problem (tasklist blocked by antivirus, a busy machine), not the
+// candidate's: it is retried every tick and logged as check_unverified, never a
+// strike. Down long enough, or often enough, flags the interview for review.
+const checkOutages = {
+  hdmi: createAgentOutageTracker(),
+  process: createAgentOutageTracker(),
+};
+
+/** @param {import("./agentOutage").OutageReport} r */
+function reportCheckOutage(win, key, label, r) {
+  const seconds = (ms) => Math.round(ms / 1000);
+  const event =
+    r.phase === "up"
+      ? `${label} answering again after ${seconds(r.durationMs)}s (outage ${r.number})`
+      : r.phase === "review"
+        ? `${label} unverified ${seconds(r.totalDownMs)}s in total: interview flagged for review`
+        : `${label} could not be verified (outage ${r.number})`;
+  const checkOutage = {
+    check: key,
+    phase: r.phase,
+    number: r.number,
+    startedAt: new Date(r.startedAt).toISOString(),
+    ...(r.phase === "up" ? { durationMs: r.durationMs } : {}),
+    outages: r.outages,
+    totalDownMs: r.totalDownMs,
+    review: r.review,
+  };
+  appendAuditEvent("check_outage", checkOutage);
+  sendViolation(win, event, "medium", {
+    code: CODE.CHECK_UNVERIFIED,
+    category: ESCALATION_CATEGORY[key] ?? null,
+    checkOutage,
+  });
+}
 
 /**
  * @param {Electron.BrowserWindow} win
- * @param {"hdmi"|"process"|"agent"|"mirror"} key
+ * @param {"hdmi"|"process"} key
  * @param {string} label - human-readable check name for the violation message
  * @param {string} status - "clear" | "violation" | "indeterminate"
  */
 function trackIndeterminate(win, key, label, status) {
+  const outages = checkOutages[key];
   if (status !== "indeterminate") {
     indeterminateStreak.set(key, 0);
+    const back = outages.up();
+    if (back) {
+      reportCheckOutage(win, key, label, back);
+    }
     return;
   }
   const streak = (indeterminateStreak.get(key) || 0) + 1;
   indeterminateStreak.set(key, streak);
+  if (streak === 1) {
+    firstIndeterminateAt.set(key, Date.now());
+  }
   logger.warn(
     `[systemChecks] ${label} indeterminate (${streak}/${INDETERMINATE_ESCALATION_THRESHOLD})`
   );
-  if (streak >= INDETERMINATE_ESCALATION_THRESHOLD) {
-    sendViolation(
-      win,
-      `${label} could not be verified for ${streak} consecutive scans — possible tampering`,
-      "high",
-      {
-        code: key === "agent" ? CODE.AGENT_UNREACHABLE : CODE.CHECK_UNVERIFIED,
-        category: ESCALATION_CATEGORY[key] ?? null,
-      }
-    );
-    indeterminateStreak.set(key, 0); // reset so cooldown governs re-fire cadence
+  if (key === "process") {
+    invalidateProcessCache(); // retry with a fresh scan next tick
+  }
+  if (streak < INDETERMINATE_ESCALATION_THRESHOLD) {
+    return;
+  }
+  const r = outages.down(firstIndeterminateAt.get(key)) ?? outages.stillDown();
+  if (r) {
+    reportCheckOutage(win, key, label, r);
+  }
+}
+
+// ─── Agent outages ────────────────────────────────────────────────────────────
+// The agent is ours, so it not answering is never the candidate's fault: it is
+// restarted silently (the lockdown re-arms itself, osLockdown.js) and each
+// outage is only logged. A long or repeated one flags the interview for review.
+
+const agentOutage = createAgentOutageTracker();
+let agentMissStreak = 0;
+let agentFirstMissAt = 0;
+let agentRestarting = null;
+let lastFocusLostAt = 0;
+
+// Open when the agent vanished, these suggest it was ended on purpose.
+const PROCESS_TOOLS = [
+  "taskmgr.exe",
+  "taskkill.exe",
+  "procexp.exe",
+  "procexp64.exe",
+  "procexp64a.exe",
+  "processhacker.exe",
+  "systeminformer.exe",
+  "resmon.exe",
+  "Activity Monitor",
+];
+
+/** One restart at a time; agentManager leaves an agent that is still booting alone. */
+function restartAgentQuietly() {
+  if (agentRestarting) {
+    return;
+  }
+  agentRestarting = Promise.resolve()
+    .then(() => restartAgent())
+    .catch((err) => logger.warn("[systemChecks] agent restart failed:", err.message))
+    .finally(() => {
+      agentRestarting = null;
+    });
+}
+
+/** Why it isn't answering, as far as this app can tell. */
+function outageCause(since) {
+  const { running, blocked, lastExit } = getAgentHealth();
+  if (blocked) {
+    return { cause: "blocked" };
+  }
+  if (!running && lastExit && lastExit.at >= since - DETECTION_INTERVAL_MS) {
+    return { cause: "exited", exitCode: lastExit.code };
+  }
+  return { cause: running ? "not_responding" : "not_running" };
+}
+
+/** What else was going on when it went down: for the reviewer, never a verdict. */
+async function outageEvidence(since) {
+  const evidence = [];
+  if (lastFocusLostAt && since - lastFocusLostAt <= AGENT_OUTAGE_FOCUS_WINDOW_MS) {
+    evidence.push("focus_lost");
+  }
+  const tools = await findRunning(PROCESS_TOOLS).catch(() => []);
+  return [...evidence, ...tools.map((t) => `running:${t.toLowerCase()}`)];
+}
+
+/** @param {import("./agentOutage").OutageReport} r */
+function reportAgentOutage(win, r, extra = {}) {
+  const seconds = (ms) => Math.round(ms / 1000);
+  const event =
+    r.phase === "up"
+      ? `Security agent back after ${seconds(r.durationMs)}s (outage ${r.number})`
+      : r.phase === "review"
+        ? `Security agent down ${seconds(r.totalDownMs)}s in total: interview flagged for review`
+        : `Security agent stopped responding (outage ${r.number})`;
+  const agentOutageInfo = {
+    phase: r.phase,
+    number: r.number,
+    startedAt: new Date(r.startedAt).toISOString(),
+    ...(r.phase === "up" ? { durationMs: r.durationMs } : {}),
+    outages: r.outages,
+    totalDownMs: r.totalDownMs,
+    review: r.review,
+    ...extra,
+  };
+  appendAuditEvent("agent_outage", agentOutageInfo);
+  logger.warn(`[systemChecks] ${event}`);
+  sendViolation(win, event, "medium", {
+    code: CODE.AGENT_UNREACHABLE,
+    category: "agent",
+    agentOutage: agentOutageInfo,
+  });
+}
+
+/**
+ * @param {Electron.BrowserWindow} win
+ * @param {boolean} reachable
+ * @param {object|null} status - the agent's status, when it answered
+ */
+async function trackAgent(win, reachable, status) {
+  if (reachable) {
+    agentMissStreak = 0;
+    const back = agentOutage.up();
+    if (back) {
+      reportAgentOutage(win, back);
+    }
+    // Some of its own checks failed, or it couldn't count monitors: logged only.
+    const monitors = status.physical_monitors;
+    if (status.degraded === true || monitors === null || monitors === undefined) {
+      appendAuditEvent("agent_degraded", {
+        degraded: status.degraded === true,
+        physicalMonitors: monitors ?? null,
+      });
+    }
+    return;
+  }
+
+  if (agentMissStreak === 0) {
+    agentFirstMissAt = Date.now();
+  }
+  agentMissStreak += 1;
+  // One missed answer can be a busy agent; two in a row is an outage.
+  if (agentMissStreak < AGENT_RESTART_AFTER_FAILURES) {
+    return;
+  }
+  restartAgentQuietly();
+  const since = agentFirstMissAt;
+  const down = agentOutage.down(since);
+  if (down) {
+    const cause = outageCause(since);
+    const evidence = await outageEvidence(since);
+    reportAgentOutage(win, down, { ...cause, ...(evidence.length ? { evidence } : {}) });
+    return;
+  }
+  const review = agentOutage.stillDown();
+  if (review) {
+    reportAgentOutage(win, review);
   }
 }
 
@@ -238,24 +416,9 @@ async function runDetectionTick(win) {
 
   trackIndeterminate(win, "hdmi", "External display check", hdmi.status);
   trackIndeterminate(win, "process", "Blocked-process check", proc.status);
-  // A degraded agent ran but some of its own checks errored, so it can't vouch either.
-  trackIndeterminate(
-    win,
-    "agent",
-    "Security agent deep scan (possible tamper)",
-    !agentReachable || agentStatus.degraded === true ? "indeterminate" : "clear"
+  const agentTracked = trackAgent(win, agentReachable, agentStatus).catch((e) =>
+    logger.warn("[systemChecks] agent outage tracking failed:", e.message)
   );
-
-  // A null monitor count means "unknown", never "no mirrored display".
-  if (agentReachable) {
-    const physicalCount = agentStatus.physical_monitors;
-    trackIndeterminate(
-      win,
-      "mirror",
-      "Duplicate-display check",
-      physicalCount === null || physicalCount === undefined ? "indeterminate" : "clear"
-    );
-  }
 
   if (hdmi.detected) {
     sendViolation(win, hdmi.reason || "External display detected", "high", {
@@ -322,6 +485,7 @@ async function runDetectionTick(win) {
       }
     }
   }
+  await agentTracked;
 }
 
 /**
@@ -433,6 +597,9 @@ function tickNow(tick) {
  * @property {boolean} isHardBlock
  * @property {boolean} [autoClose] - the app is closing what it found (blocked apps, closable agent threats)
  * @property {boolean} [background] - a browser running with no window: log it, don't strike
+ * @property {object} [agentOutage] - agent_unreachable only: phase, number, durations, review flag, cause, evidence
+ * @property {object} [checkOutage] - check_unverified only: check ("hdmi"|"process"), phase, number, durations, review flag
+ * @property {boolean} [systemPopup] - focus_lost only: a Windows prompt (UAC, Windows Update...) took focus
  * @property {"electron"} source
  * @property {string} timestamp
  * @property {string|null} sessionId - from PROCTORING_START, filled in later if raised before it
@@ -473,7 +640,7 @@ function _appNames(apps) {
  * @param {string} event
  * @param {"high"|"medium"} severity
  * @param {{code?: string, category?: string|null, apps?: string[], autoClose?: boolean,
- *   background?: boolean}} [meta]
+ *   background?: boolean, agentOutage?: object, checkOutage?: object, systemPopup?: boolean}} [meta]
  */
 function sendViolation(win, event, severity, meta = {}) {
   if (!isSessionActive) {
@@ -482,6 +649,9 @@ function sendViolation(win, event, severity, meta = {}) {
   }
 
   const now = Date.now();
+  if (meta?.code === CODE.FOCUS_LOST) {
+    lastFocusLostAt = now;
+  }
   if (violationCache.has(event) && now - violationCache.get(event) < VIOLATION_COOLDOWN_MS) {
     return;
   }
@@ -504,6 +674,13 @@ function sendViolation(win, event, severity, meta = {}) {
     isHardBlock,
     ...(meta?.autoClose === true ? { autoClose: true } : {}),
     ...(meta?.background === true ? { background: true } : {}),
+    ...(meta?.agentOutage && typeof meta.agentOutage === "object"
+      ? { agentOutage: meta.agentOutage }
+      : {}),
+    ...(meta?.checkOutage && typeof meta.checkOutage === "object"
+      ? { checkOutage: meta.checkOutage }
+      : {}),
+    ...(meta?.systemPopup === true ? { systemPopup: true } : {}),
     source: "electron",
     timestamp: new Date(now).toISOString(),
     sessionId: sessionContext.sessionId,
@@ -990,6 +1167,12 @@ function _endSession() {
   isSessionActive = false;
   indeterminateStreak.clear();
   liveCloser.reset();
+  agentOutage.reset();
+  checkOutages.hdmi.reset();
+  checkOutages.process.reset();
+  firstIndeterminateAt.clear();
+  agentMissStreak = 0;
+  lastFocusLostAt = 0;
   clearUnacked();
   detachSessionWin();
   clearInterval(detectionInterval);

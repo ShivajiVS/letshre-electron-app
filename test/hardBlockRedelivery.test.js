@@ -34,7 +34,9 @@ afterEach(() => {
 });
 
 test("an unacknowledged hard block is sent again once, same id, and the session stays live", () => {
-  checks.sendViolation(win, "Window minimize attempt", "high", { code: CODE.WINDOW_MINIMIZE });
+  checks.sendViolation(win, "Attempt to close interview window", "high", {
+    code: CODE.CLOSE_ATTEMPT,
+  });
   assert.strictEqual(win.sent.length, 1);
   assert.strictEqual(win.sent[0].redelivered, undefined);
 
@@ -42,7 +44,7 @@ test("an unacknowledged hard block is sent again once, same id, and the session 
 
   assert.strictEqual(win.sent.length, 2);
   assert.strictEqual(win.sent[1].id, win.sent[0].id);
-  assert.strictEqual(win.sent[1].code, CODE.WINDOW_MINIMIZE);
+  assert.strictEqual(win.sent[1].code, CODE.CLOSE_ATTEMPT);
   assert.strictEqual(win.sent[1].redelivered, true);
 
   mock.timers.tick(HARD_BLOCK_GRACE_MS * 3);

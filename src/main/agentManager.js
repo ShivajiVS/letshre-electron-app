@@ -54,6 +54,8 @@ let _readyPromise = null;
 let _readyResolve = null;
 let _readyWait = null;
 let _spawnedAt = 0;
+/** How the last agent ended: its exit code and when. */
+let _lastExit = null;
 
 function _sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -358,6 +360,7 @@ async function spawnAgent() {
           return;
         }
         logger.warn(`[agent] exited with code ${code}`);
+        _lastExit = { code, at: Date.now() };
         agentProcess = null;
         _isReady = false;
 
@@ -472,6 +475,14 @@ async function restartAgent() {
   return true;
 }
 
+/**
+ * Why the agent might not be answering, for the outage log.
+ * @returns {{running: boolean, blocked: boolean, lastExit: {code: number|null, at: number}|null}}
+ */
+function getAgentHealth() {
+  return { running: !!agentProcess, blocked: _blocked !== null, lastExit: _lastExit };
+}
+
 /** @returns {boolean} true when the binary is missing or the OS refused to run it */
 function isAgentBlocked() {
   return _blocked !== null;
@@ -508,6 +519,7 @@ module.exports = {
   onAgentEvent,
   restartAgent,
   isAgentBlocked,
+  getAgentHealth,
   _internal: {
     consumeStdout: _consumeStdout,
     nextRespawnDelay,

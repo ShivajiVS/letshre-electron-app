@@ -118,17 +118,19 @@ test("packaged build: lang stays en even when an unreviewed locale was requested
   assert.strictEqual(url.searchParams.get("lang"), "en");
 });
 
-test("deep-link mid-interview reload path also carries lang (win.loadURL uses the getter)", async () => {
+test("a launch link during the interview is ignored and only logged", async () => {
   fakeElectron({ isPackaged: false });
   const ph = freshProtocolHandler();
-  const lm = require("../src/main/localeManager");
-  await lm.setPreferred("ja");
+  ph.setInterviewSession("ac1", "rc1");
+  const before = ph.getCurrentInterviewUrl();
 
   let loadedUrl = null;
+  let focused = 0;
+  const violations = [];
   const fakeWin = {
     isMinimized: () => false,
     restore: () => {},
-    focus: () => {},
+    focus: () => (focused += 1),
     loadURL: (u) => {
       loadedUrl = u;
     },
@@ -138,10 +140,13 @@ test("deep-link mid-interview reload path also carries lang (win.loadURL uses th
     "letshyre://start?ac=ac2&rc=rc2",
     fakeWin,
     /* isInterviewActive */ true,
-    /* onViolation */ () => {}
+    (...args) => violations.push(args)
   );
 
-  assert.ok(loadedUrl, "expected win.loadURL to be called");
-  const url = new URL(loadedUrl);
-  assert.strictEqual(url.searchParams.get("lang"), "ja");
+  assert.strictEqual(loadedUrl, null, "the running interview is not reloaded");
+  assert.strictEqual(ph.getCurrentInterviewUrl(), before, "nor swapped to the new link");
+  assert.strictEqual(focused, 1);
+  assert.deepStrictEqual(violations, [
+    ["Launch link ignored during the interview", "medium", { code: "launch_link" }],
+  ]);
 });

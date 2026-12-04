@@ -8,6 +8,8 @@ What the app checks, when, and how a finding becomes a violation.
 - [During the interview](#during-the-interview)
 - [Violation model](#violation-model)
 - [Reliability rules](#reliability-rules)
+- [Things the candidate didn't do](#things-the-candidate-didnt-do)
+- [Agent outages](#agent-outages)
 - [Closing blocked apps](#closing-blocked-apps)
 - [Optional security-check endpoints](#optional-security-check-endpoints)
 
@@ -66,7 +68,7 @@ Live detection starts as soon as Start Interview hands off to the interview page
 - external display and duplicate-mirror,
 - blocked processes launched mid-interview,
 - agent deep-scan threats (every threat code in a scan is sent, not only the first; threats sharing a code are one violation, with all their apps),
-- and agent reachability (anti-tamper).
+- and agent reachability: see [Agent outages](#agent-outages).
 
 Window and OS events (minimize, fullscreen exit, close attempt, focus loss, virtual desktop) come from the [lockdown](lockdown.md) and go through the same `sendViolation`.
 
@@ -98,10 +100,34 @@ Payload delivered to the renderer, and the full code table: [web-contract.md](we
 
 ## Reliability rules
 
-- **Fail‑closed, never fail‑open.** A check that errors or times out returns `indeterminate`, not "clean". During a live interview, several consecutive `indeterminate` results (`INDETERMINATE_ESCALATION_THRESHOLD`, 3) escalate to `check_unverified` or `agent_unreachable`. A transient probe failure can never be a silent bypass. See [decisions/fail-closed.md](decisions/fail-closed.md).
+- **Fail‑closed, never fail‑open.** A check that errors or times out returns `indeterminate`, not "clean". During a live interview, several consecutive `indeterminate` results of the display or process check (`INDETERMINATE_ESCALATION_THRESHOLD`, 3) escalate to `check_unverified`. The agent is handled as an outage instead (below). See [decisions/fail-closed.md](decisions/fail-closed.md).
 - **One verdict path.** All live checks run in a single `runDetectionTick` and route through one `sendViolation`, so there is no duplicate timer, race, or double‑fire.
 - **Pipe‑first agent.** Electron talks to the agent over a stdin/stdout JSON pipe (no TCP port, so no AV/firewall/port conflicts). HTTP `:9999` remains only as a best‑effort fallback, and a failed bind is non‑fatal.
+- **Agent outages are ours, not the candidate's.** See [Agent outages](#agent-outages).
 - **No local violation page.** Enforcement is the web app's job. See [decisions/site-owns-enforcement.md](decisions/site-owns-enforcement.md).
+
+## Things the candidate didn't do
+
+These never strike or end the interview; the site logs them:
+
+- `window_minimize` and `fullscreen_exit`: the window can't be minimized or leave kiosk fullscreen by the candidate's hand. Windows does it on display changes, and `lockdownGuard.js` puts it back.
+- `launch_link`: a `letshyre://` link during the interview is ignored (`protocolHandler.js`). The interview isn't reloaded or swapped to the new link.
+- `focus_lost` with `systemPopup: true`: Windows' own prompt took focus (`SYSTEM_POPUPS` in `osLockdown.js`: UAC, sign-in, Windows Update, Defender, SmartScreen, crash reports). The site doesn't strike that focus loss.
+
+`ai_signal` (the agent's `suspicious_window_title` and `suspicious_network`) can come from background software, so the site warns the first time and strikes only if it is still there after `heldSeconds`.
+
+## Agent outages
+
+The agent is part of this app, so it not answering is never the candidate's fault. It never strikes and never ends the interview (`trackAgent` in `systemChecks.js`, `src/detector/agentOutage.js`).
+
+- One missed answer is ignored (a busy agent). Two in a row (`AGENT_RESTART_AFTER_FAILURES`) is an outage: the agent is restarted straight away, and again on later ticks until it answers. `agentManager` leaves an agent that is still booting alone.
+- The OS lockdown re-arms itself: the new agent answers `lockdown_poll` with `active: false`, so the next poll sends `lockdown_start` again (`osLockdown.js`).
+- Each outage is sent as `agent_unreachable` (log-only) when it starts and when it ends, with `agentOutage`: its number, start, duration, the interview's total down time, and at the start the cause (`exited` with the exit code, `not_responding`, `not_running`, `blocked`) and evidence (`focus_lost` within 30s before, `running:taskmgr.exe` and other process tools). It is in the audit log as `agent_outage`.
+- Down 5 minutes in total (`AGENT_OUTAGE_REVIEW_MS`) or more than 5 times (`AGENT_OUTAGE_REVIEW_COUNT`) flags the interview for review (`review: true`, sent once as `phase: "review"` if it happens mid-outage). The candidate sees nothing.
+- A degraded agent (one of its own checks errored) or an unknown monitor count is only audited (`agent_degraded`).
+- The display and process checks are handled the same way: 3 unanswered ticks open an outage sent as `check_unverified` with `checkOutage` (`check`: `hdmi` or `process`), retried every tick, logged, and flagged for review on the same thresholds.
+
+While the agent is down, its checks (AI tools, overlays, renamed apps, remote sessions, virtual machines, virtual cameras, Duplicate mode) are off. Blocked apps by name and extra displays keep working: they run in this app.
 
 ## Closing blocked apps
 

@@ -95,6 +95,26 @@ function checkProcesses() {
   });
 }
 
+/**
+ * Which of `names` are running right now (no cache). Used for evidence, never
+ * for a verdict: a failed listing returns [].
+ * @param {string[]} names - image names (Windows) or command names (macOS)
+ * @returns {Promise<string[]>}
+ */
+function findRunning(names) {
+  return new Promise((resolve) => {
+    const { execFile } = require("child_process");
+    const isMac = process.platform === "darwin";
+    const done = (err, stdout) =>
+      resolve(err ? [] : (isMac ? matchMacCommands : matchWindowsImages)(String(stdout), names));
+    if (isMac) {
+      execFile("ps", ["-Aco", "comm="], done);
+    } else {
+      execFile("tasklist", ["/FO", "CSV", "/NH"], done);
+    }
+  });
+}
+
 /** Makes the next checkProcesses() run a fresh scan, including one already in flight. */
 function invalidateProcessCache() {
   _processCheckCache = null;
@@ -105,3 +125,4 @@ function invalidateProcessCache() {
 module.exports = detectMirroring;
 module.exports.checkProcesses = checkProcesses;
 module.exports.invalidateProcessCache = invalidateProcessCache;
+module.exports.findRunning = findRunning;

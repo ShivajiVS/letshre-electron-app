@@ -40,6 +40,26 @@ function taskbarAbove(state) {
   }
 }
 
+// Windows' own prompts that take focus with no action from the candidate:
+// UAC, sign-in, Windows Update restart, Defender/SmartScreen, crash reports.
+const SYSTEM_POPUPS = new Set([
+  "consent.exe",
+  "credentialuibroker.exe",
+  "logonui.exe",
+  "musnotification.exe",
+  "musnotificationux.exe",
+  "musnotifyicon.exe",
+  "securityhealthhost.exe",
+  "securityhealthsystray.exe",
+  "smartscreen.exe",
+  "werfault.exe",
+  "shellexperiencehost.exe",
+]);
+
+function isSystemPopup(processName) {
+  return typeof processName === "string" && SYSTEM_POPUPS.has(processName.toLowerCase());
+}
+
 function report(state, event) {
   if (event?.type === "taskbar_above") {
     taskbarAbove(state);
@@ -48,6 +68,7 @@ function report(state, event) {
     state.onViolation(`Left the interview window${name ? `: ${name}` : ""}`, "high", {
       code: CODE.FOCUS_LOST,
       apps: name ? [name] : [],
+      ...(isSystemPopup(event.process) ? { systemPopup: true } : {}),
     });
     logger.warn(`[lockdown] focus taken by ${event.process || "another window"}`);
   } else if (event?.type === "virtual_desktop") {
@@ -150,4 +171,4 @@ function stop() {
   return sendAgentCommand("lockdown_stop", STOP_TIMEOUT_MS).then(() => {});
 }
 
-module.exports = { start, stop, _internal: { report, nativeHandle } };
+module.exports = { start, stop, _internal: { report, nativeHandle, isSystemPopup } };

@@ -270,3 +270,105 @@ test("nothing is closed after the session ends", async () => {
   await settle();
   assert.deepStrictEqual(h.fake.kills, []);
 });
+
+// ─── Agent outages: restarted silently, logged, never a strike ───────────────
+
+const agentDown = async () => {
+  throw new Error("agent down");
+};
+
+async function ticks(n) {
+  for (let i = 0; i < n; i++) {
+    mock.timers.tick(5000);
+    await settle();
+  }
+}
+
+test("one missed answer is ignored; two in a row restart the agent and log an outage", async () => {
+  h.fake.status = agentDown;
+  await startSession();
+  assert.deepStrictEqual(pushed(), []);
+  assert.strictEqual(h.fake.restarts, 0);
+
+  await ticks(1);
+  const [down] = pushed();
+  assert.strictEqual(down.code, CODE.AGENT_UNREACHABLE);
+  assert.strictEqual(down.isHardBlock, false);
+  assert.strictEqual(down.severity, "medium");
+  assert.strictEqual(down.agentOutage.phase, "down");
+  assert.strictEqual(down.agentOutage.number, 1);
+  assert.strictEqual(down.agentOutage.cause, "not_responding");
+  assert.strictEqual(down.agentOutage.review, false);
+  assert.strictEqual(h.fake.restarts, 1);
+});
+
+test("an agent that stays down keeps being restarted but is reported once", async () => {
+  h.fake.status = agentDown;
+  await startSession();
+  await ticks(6);
+  assert.strictEqual(pushed().length, 1);
+  assert.ok(h.fake.restarts >= 2);
+  assert.ok(pushed().every((v) => v.isHardBlock === false));
+});
+
+test("when the agent answers again the outage is closed with its duration", async () => {
+  h.fake.status = agentDown;
+  await startSession();
+  await ticks(1);
+  h.fake.status = async () => ({
+    threats: [],
+    safe_to_proceed: true,
+    degraded: false,
+    physical_monitors: 1,
+  });
+  await ticks(1);
+
+  const up = pushed().find((v) => v.agentOutage?.phase === "up");
+  assert.strictEqual(up.code, CODE.AGENT_UNREACHABLE);
+  assert.strictEqual(up.agentOutage.number, 1);
+  assert.ok(Number.isInteger(up.agentOutage.durationMs));
+  const audited = h.checks.getAuditLog().filter((e) => e.type === "agent_outage");
+  assert.deepStrictEqual(
+    audited.map((e) => e.data.phase),
+    ["down", "up"]
+  );
+});
+
+test("an agent that exited is reported as exited, with what was open at the time", async () => {
+  h.fake.status = agentDown;
+  h.fake.health = { running: false, blocked: false, lastExit: { code: 1, at: Date.now() } };
+  h.fake.runningTools = ["taskmgr.exe"];
+  await startSession();
+  h.checks.sendViolation(win, "Left the interview window: Task Manager", "high", {
+    code: CODE.FOCUS_LOST,
+  });
+  await ticks(1);
+
+  const down = pushed().find((v) => v.code === CODE.AGENT_UNREACHABLE);
+  assert.strictEqual(down.agentOutage.cause, "exited");
+  assert.strictEqual(down.agentOutage.exitCode, 1);
+  assert.deepStrictEqual(down.agentOutage.evidence, ["focus_lost", "running:taskmgr.exe"]);
+});
+
+test("an agent the OS won't run is reported as blocked", async () => {
+  h.fake.status = agentDown;
+  h.fake.health = { running: false, blocked: true, lastExit: null };
+  await startSession();
+  await ticks(1);
+  assert.strictEqual(pushed()[0].agentOutage.cause, "blocked");
+});
+
+test("the outage count starts again in the next interview", async () => {
+  h.fake.status = agentDown;
+  await startSession();
+  await ticks(1);
+  h.checks.stop();
+  await startSession();
+  await ticks(1);
+  // The second push is held back by the 15s repeat cooldown; the audit log has both.
+  const numbers = h.checks
+    .getAuditLog()
+    .filter((e) => e.type === "agent_outage")
+    .map((e) => e.data.number);
+  assert.deepStrictEqual(numbers, [1, 1]);
+});

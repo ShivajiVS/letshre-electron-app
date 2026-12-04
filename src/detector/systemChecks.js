@@ -21,6 +21,7 @@ const {
   codeForProcessCategory,
   isKnownCode,
   isStrikeCode,
+  isClosableThreatCode,
   threatEvent,
 } = require("../shared/violationCodes");
 const crypto = require("crypto");
@@ -49,6 +50,9 @@ const {
 } = require("../main/agentManager");
 const logger = require("../main/logger");
 const preflightTelemetry = require("../main/preflightTelemetry");
+const processKiller = require("../main/processKiller");
+const { hasVisibleWindow, invalidateWindowProbe } = require("./windowProbe");
+const { createLiveAppCloser } = require("./liveAppCloser");
 
 const violationCache = new Map(); // event key → last-fired timestamp
 const violationEscalation = new Map(); // event key → total fire count
@@ -120,6 +124,18 @@ function trackIndeterminate(win, key, label, status) {
     indeterminateStreak.set(key, 0); // reset so cooldown governs re-fire cadence
   }
 }
+
+// Blocked apps found during the interview are closed, never with elevation.
+const liveCloser = createLiveAppCloser({
+  killApp: (name) => processKiller.killSingleProcess(name),
+  killThreat: (pid, name, allowed) => processKiller.killThreatProcess(pid, name, allowed),
+  isActive: () => isSessionActive,
+  onResult: ({ target, attempt, result }) => {
+    invalidateProcessCache();
+    appendAuditEvent("live_close", { target, attempt, outcome: result.outcome });
+    logger.info(`[systemChecks] live close ${target} (attempt ${attempt}): ${result.outcome}`);
+  },
+});
 
 /** In-memory audit log — tamper-evident record of all session events. */
 const auditLog = [];
@@ -256,12 +272,34 @@ async function runDetectionTick(win) {
     );
   }
   for (const { id, blockedApps } of blockedAppsByCategory(found)) {
-    const apps = blockedApps.map((p) => getDisplayName(p));
-    sendViolation(win, `Blocked application running during interview: ${apps.join(", ")}`, "high", {
-      code: codeForProcessCategory(id),
-      category: id,
-      apps,
-    });
+    const { shown, background } =
+      id === "browser"
+        ? await splitWindowless(blockedApps)
+        : { shown: blockedApps, background: [] };
+    const meta = { code: codeForProcessCategory(id), category: id, autoClose: liveCloser.enabled };
+    if (shown.length > 0) {
+      const apps = shown.map((p) => getDisplayName(p));
+      sendViolation(
+        win,
+        `Blocked application running during interview: ${apps.join(", ")}`,
+        "high",
+        {
+          ...meta,
+          apps,
+        }
+      );
+    }
+    if (background.length > 0) {
+      // Started by Windows with no window (Edge Startup Boost, Widgets): closed and logged, not struck.
+      const apps = background.map((p) => getDisplayName(p));
+      sendViolation(
+        win,
+        `Background browser process with no window: ${apps.join(", ")}`,
+        "medium",
+        { ...meta, apps, background: true }
+      );
+    }
+    liveCloser.closeApps(blockedApps);
   }
   if (agentReachable && !agentStatus.safe_to_proceed && agentStatus.threats?.length > 0) {
     appendAuditEvent("threats", {
@@ -271,14 +309,32 @@ async function runDetectionTick(win) {
         detail: t?.detail,
       })),
     });
-    for (const { code, threat, apps } of threatsByCode(agentStatus.threats)) {
+    for (const { code, threat, apps, threats } of threatsByCode(agentStatus.threats)) {
+      const closable = isClosableThreatCode(code) && threats.some((t) => Number.isInteger(t.pid));
       sendViolation(win, threatEvent(code, apps), threat.severity === "HIGH" ? "high" : "medium", {
         code,
         category: "agent",
         apps,
+        ...(closable ? { autoClose: liveCloser.enabled } : {}),
       });
+      if (closable) {
+        liveCloser.closeThreats(threats);
+      }
     }
   }
+}
+
+/**
+ * Splits running browsers into those showing a window and those with none.
+ * A browser the probe can't vouch for counts as showing one (fail closed).
+ * @param {string[]} names
+ */
+async function splitWindowless(names) {
+  const visible = await Promise.all(names.map((n) => hasVisibleWindow(n).catch(() => null)));
+  return {
+    shown: names.filter((_, i) => visible[i] !== false),
+    background: names.filter((_, i) => visible[i] === false),
+  };
 }
 
 /** The failing process-check cards, each with its blocked apps. */
@@ -299,7 +355,8 @@ function threatsByCode(threats) {
   const groups = new Map();
   for (const threat of threats.filter((t) => t && typeof t === "object")) {
     const code = codeForThreat(threat);
-    const group = groups.get(code) ?? { code, threat, apps: [] };
+    const group = groups.get(code) ?? { code, threat, apps: [], threats: [] };
+    group.threats.push(threat);
     if (group.threat.severity !== "HIGH" && threat.severity === "HIGH") {
       group.threat = threat;
     }
@@ -354,6 +411,7 @@ function tickNow(tick) {
     return;
   }
   invalidateProcessCache();
+  invalidateWindowProbe();
   startedTick = tick().finally(() => {
     startedTick = null;
     if (startedAgain) {
@@ -373,6 +431,8 @@ function tickNow(tick) {
  * @property {"high"|"medium"} severity
  * @property {number} count - times this event has fired this session
  * @property {boolean} isHardBlock
+ * @property {boolean} [autoClose] - the app is closing what it found (blocked apps, closable agent threats)
+ * @property {boolean} [background] - a browser running with no window: log it, don't strike
  * @property {"electron"} source
  * @property {string} timestamp
  * @property {string|null} sessionId - from PROCTORING_START, filled in later if raised before it
@@ -412,7 +472,8 @@ function _appNames(apps) {
  * @param {Electron.BrowserWindow} win
  * @param {string} event
  * @param {"high"|"medium"} severity
- * @param {{code?: string, category?: string|null, apps?: string[]}} [meta]
+ * @param {{code?: string, category?: string|null, apps?: string[], autoClose?: boolean,
+ *   background?: boolean}} [meta]
  */
 function sendViolation(win, event, severity, meta = {}) {
   if (!isSessionActive) {
@@ -441,6 +502,8 @@ function sendViolation(win, event, severity, meta = {}) {
     severity,
     count,
     isHardBlock,
+    ...(meta?.autoClose === true ? { autoClose: true } : {}),
+    ...(meta?.background === true ? { background: true } : {}),
     source: "electron",
     timestamp: new Date(now).toISOString(),
     sessionId: sessionContext.sessionId,
@@ -926,6 +989,7 @@ function detachSessionWin() {
 function _endSession() {
   isSessionActive = false;
   indeterminateStreak.clear();
+  liveCloser.reset();
   clearUnacked();
   detachSessionWin();
   clearInterval(detectionInterval);

@@ -70,13 +70,23 @@ Live detection starts as soon as Start Interview hands off to the interview page
 
 Window and OS events (minimize, fullscreen exit, close attempt, focus loss, virtual desktop) come from the [lockdown](lockdown.md) and go through the same `sendViolation`.
 
+**Blocked apps found during the interview are closed by the app** (`src/detector/liveAppCloser.js`), because the candidate can't: the window is locked down and the taskbars are hidden. After the violation is sent, each blocked app (every category, AI tools included) goes through `killSingleProcess`, and an AI tool or renamed app the agent reported with a PID goes through `killThreatProcess`.
+
+- Never elevated: a UAC prompt would cover the interview.
+- One close at a time per app; a tick that finds it again joins the close in flight.
+- At most 3 attempts per incident (`LIVE_CLOSE_MAX_ATTEMPTS`). An app not seen for 20s (`LIVE_CLOSE_RESET_MS`) starts a new incident.
+- Each attempt is in the audit log as `live_close` with its outcome.
+- On by default on Windows only; `LIVE_AUTO_CLOSE=0|1` in `.env` overrides it.
+
+A browser with no window (`MainWindowHandle` 0 for every process of that image, `src/detector/windowProbe.js`) was started by Windows (Edge Startup Boost, Widgets, Search). It is closed too, but sent with `background: true` so the site logs it without a strike. A probe that fails counts as a window.
+
 ## Violation model
 
 `systemChecks.sendViolation(win, event, severity, { code, category, apps })` is the single choke point for every violation. It:
 
 - **Tags** it with a UUID `id` and a machine‑readable `code` from `src/shared/violationCodes.js` (`suspicious_activity` when the caller gives none);
 - **De‑duplicates** with a per‑event cooldown (`VIOLATION_COOLDOWN_MS`, 15s);
-- **Escalates** repeat offences (`isHardBlock = severity === "high" || count >= 2`), except the codes in `STRIKE_CODES` (extra displays, focus loss, virtual desktop), which are never hard blocks: the site decides;
+- **Escalates** repeat offences (`isHardBlock = severity === "high" || count >= 2`), except the codes in `STRIKE_CODES` (blocked apps, AI tools, renamed apps, remote sessions, virtual machines, extra displays, focus loss, virtual desktop), which are never hard blocks: the site decides;
 - **Pushes** to the web app: `webContents.send("push-violation", payload)`;
 - **Holds** every violation until the web app acknowledges its `id`, re‑sending it if not (see [web-contract.md](web-contract.md#acknowledgement-and-redelivery)).
 
@@ -102,7 +112,7 @@ The security check and the flow guard list every blocked app they find, each wit
 3. **PID by PID**, children before parents, never with `taskkill /T`. Our own process, its parents and children, and the agent are excluded.
 4. **Honest outcome.** The app re‑scans (same folder scoping) and watches ~3s for a relaunch, then reports one of `closed`, `already-gone`, `respawned`, `access-denied`, `still-running`, `spawn-error`, … The page shows a matching message for each.
 
-If an app needs administrator rights (`access-denied`, or `respawned` because of a service), the button becomes **Close with admin rights**: one UAC prompt covers all its processes and services. It is offered only to admin accounts (group SID `S-1-5-32-544`, so it works on non‑English Windows), once per app, and never during an interview. Standard users get manual instructions instead.
+If an app needs administrator rights (`access-denied`, or `respawned` because of a service), the button becomes **Close with admin rights**: one UAC prompt covers all its processes and services. It is offered only to admin accounts (group SID `S-1-5-32-544`, so it works on non‑English Windows), once per app, and never during an interview (where the app closes blocked apps itself, without elevation; see [During the interview](#during-the-interview)). Standard users get manual instructions instead.
 
 Agent threats with a PID (deep scan card) get Close all too.
 

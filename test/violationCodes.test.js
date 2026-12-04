@@ -85,9 +85,14 @@ test("docs/web-contract.md documents every code for the interview site", () => {
   }
 });
 
-test("only displays and leaving the window are left to the site", () => {
+test("displays, blocked apps, app threats and leaving the window are left to the site", () => {
   const { isStrikeCode } = require("../src/shared/violationCodes");
   const siteDecides = [
+    CODE.BLOCKED_APP,
+    CODE.AI_TOOL,
+    CODE.RENAMED_APP,
+    CODE.REMOTE_SESSION,
+    CODE.VIRTUAL_MACHINE,
     CODE.EXTERNAL_DISPLAY,
     CODE.MIRRORED_DISPLAY,
     CODE.FOCUS_LOST,
@@ -95,6 +100,17 @@ test("only displays and leaving the window are left to the site", () => {
   ];
   for (const code of Object.values(CODE)) {
     assert.strictEqual(isStrikeCode(code), siteDecides.includes(code), code);
+  }
+});
+
+test("only the agent's process threats can be closed", () => {
+  const { isClosableThreatCode } = require("../src/shared/violationCodes");
+  for (const code of Object.values(CODE)) {
+    assert.strictEqual(
+      isClosableThreatCode(code),
+      code === CODE.AI_TOOL || code === CODE.RENAMED_APP,
+      code
+    );
   }
 });
 

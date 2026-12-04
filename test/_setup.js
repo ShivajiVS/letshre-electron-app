@@ -8,3 +8,7 @@ process.env.API_BASE_URL ||= "https://api.letshyre.com";
 
 // A developer's own DEVTOOLS setting must not change what the suite sees.
 delete process.env.DEVTOOLS;
+
+// Live auto-close defaults to Windows only; the suite tests it everywhere, with
+// the process killer stubbed (test/_preflightHarness.js).
+process.env.LIVE_AUTO_CLOSE = "1";

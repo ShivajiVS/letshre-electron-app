@@ -173,3 +173,100 @@ test("stopping the session removes its display listeners", async () => {
   assert.strictEqual(h.screen.listenerCount("display-added"), 0);
   assert.strictEqual(h.screen.listenerCount("display-removed"), 0);
 });
+
+// ─── Blocked apps mid-interview: a strike, and the app closes them ──────────
+
+test("a blocked app mid-interview is a strike, not a hard block, and is closed", async () => {
+  h.fake.processes = async () => ({ found: ["zoom.exe"], status: "clear" });
+  await startSession();
+
+  const [v] = pushed();
+  assert.strictEqual(v.code, CODE.BLOCKED_APP);
+  assert.strictEqual(v.category, "meeting");
+  assert.strictEqual(v.isHardBlock, false);
+  assert.strictEqual(v.autoClose, true);
+  assert.strictEqual(v.background, undefined);
+  assert.deepStrictEqual(h.fake.kills, ["zoom.exe"]);
+  const closed = h.checks.getAuditLog().find((e) => e.type === "live_close");
+  assert.deepStrictEqual(closed.data, { target: "app:zoom.exe", attempt: 1, outcome: "closed" });
+});
+
+test("an app that stays is closed at most 3 times, and stays a strike", async () => {
+  h.fake.processes = async () => ({ found: ["anydesk.exe"], status: "clear" });
+  h.fake.kill = async () => ({ outcome: "access-denied" });
+  await startSession();
+  for (let i = 0; i < 6; i++) {
+    mock.timers.tick(5000);
+    await settle();
+  }
+  assert.strictEqual(h.fake.kills.length, 3);
+  assert.ok(pushed().every((v) => v.isHardBlock === false));
+});
+
+test("a browser with no window is closed and sent as background, not a strike", async () => {
+  h.fake.processes = async () => ({ found: ["msedge.exe", "chrome.exe"], status: "clear" });
+  h.fake.windows = { "msedge.exe": false, "chrome.exe": true };
+  await startSession();
+
+  const shown = pushed().find((v) => !v.background);
+  const background = pushed().find((v) => v.background);
+  assert.deepStrictEqual(shown.apps, ["Google Chrome"]);
+  assert.strictEqual(shown.severity, "high");
+  assert.deepStrictEqual(background.apps, ["Microsoft Edge"]);
+  assert.strictEqual(background.code, CODE.BLOCKED_APP);
+  assert.strictEqual(background.isHardBlock, false);
+  assert.deepStrictEqual(h.fake.kills.sort(), ["chrome.exe", "msedge.exe"]);
+});
+
+test("a browser the probe can't vouch for counts as showing a window", async () => {
+  h.fake.processes = async () => ({ found: ["msedge.exe"], status: "clear" });
+  h.fake.windows = { "msedge.exe": null };
+  await startSession();
+  assert.strictEqual(pushed().filter((v) => v.background).length, 0);
+  assert.strictEqual(pushed()[0].code, CODE.BLOCKED_APP);
+});
+
+test("an AI tool the agent found is a strike and is closed by its PID", async () => {
+  h.fake.status = async () => ({
+    safe_to_proceed: false,
+    degraded: false,
+    physical_monitors: 1,
+    threats: [{ type: "ai_cheating_tool", severity: "HIGH", process: "Cluely.exe", pid: 4321 }],
+  });
+  await startSession();
+  const v = pushed().find((p) => p.code === CODE.AI_TOOL);
+  assert.strictEqual(v.isHardBlock, false);
+  assert.strictEqual(v.autoClose, true);
+  assert.deepStrictEqual(
+    h.fake.threatKills.map(({ pid, name }) => [pid, name]),
+    [[4321, "cluely.exe"]]
+  );
+});
+
+test("a remote session or virtual machine is a strike and nothing is closed", async () => {
+  h.fake.status = async () => ({
+    safe_to_proceed: false,
+    degraded: false,
+    physical_monitors: 1,
+    threats: [
+      { type: "remote_session", severity: "HIGH" },
+      { type: "virtual_machine", severity: "HIGH" },
+    ],
+  });
+  await startSession();
+  const codes = pushed().map((v) => [v.code, v.isHardBlock, v.autoClose]);
+  assert.deepStrictEqual(codes.sort(), [
+    [CODE.REMOTE_SESSION, false, undefined],
+    [CODE.VIRTUAL_MACHINE, false, undefined],
+  ]);
+  assert.deepStrictEqual(h.fake.threatKills, []);
+});
+
+test("nothing is closed after the session ends", async () => {
+  await startSession();
+  h.checks.stop();
+  h.fake.processes = async () => ({ found: ["zoom.exe"], status: "clear" });
+  await h.checks._internal.runDetectionTick(win);
+  await settle();
+  assert.deepStrictEqual(h.fake.kills, []);
+});

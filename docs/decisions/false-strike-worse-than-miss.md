@@ -11,5 +11,7 @@
 - `focus_lost` and `virtual_desktop` are site-decides: the app pulls the window back, the site's own focus tracking already strikes.
 - A security-check card only turns green after two clean reads, and a flow-guard block only clears after two clean ticks, so a flicker doesn't bounce the candidate (`GUARD_CLEAR_TICKS`).
 - Redeliveries keep their `id`, so a resend can't count twice.
+- Blocked apps, AI tools, renamed apps, remote sessions and virtual machines found during the interview are strikes, not hard blocks. The app closes the apps it can (`src/detector/liveAppCloser.js`), since the locked-down candidate can't. One that stays strikes again only after the rules' held time, so only the strike limit ends the interview.
+- A browser running with no window (Edge started by Windows) is closed and logged, never struck (`background: true`, `src/detector/windowProbe.js`).
 
 This sits beside [fail-closed](fail-closed.md), not against it: an unanswerable check blocks, but a doubtful finding doesn't end the interview.

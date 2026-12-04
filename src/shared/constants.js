@@ -125,6 +125,24 @@ const INDETERMINATE_ESCALATION_THRESHOLD = 3;
 /** How long the site has to acknowledge a hard block before it is sent again. */
 const HARD_BLOCK_GRACE_MS = 8000;
 
+/**
+ * Close blocked apps found during the interview (src/detector/liveAppCloser.js).
+ * On by default on Windows only: the macOS kill path is unit-tested, not yet run
+ * on a real Mac. LIVE_AUTO_CLOSE=0 / =1 in .env overrides it.
+ */
+const LIVE_AUTO_CLOSE = /^(0|1|true|false)$/i.test(process.env.LIVE_AUTO_CLOSE || "")
+  ? /^(1|true)$/i.test(process.env.LIVE_AUTO_CLOSE)
+  : process.platform === "win32";
+
+/** Close attempts per app per incident, so a service-restarted app can't loop taskkill. */
+const LIVE_CLOSE_MAX_ATTEMPTS = 3;
+
+/** An app not seen for this long is gone: its next appearance is a new incident. */
+const LIVE_CLOSE_RESET_MS = 20000;
+
+/** How long a "does this browser have a window" answer is reused. */
+const WINDOW_PROBE_TTL_MS = 10000;
+
 // Preflight checks run concurrently, each under its own deadline; a missed
 // deadline marks only that check unverified.
 // INVARIANT: PREFLIGHT_RENDERER_TIMEOUT_MS > PREFLIGHT_GLOBAL_DEADLINE_MS.
@@ -456,6 +474,10 @@ module.exports = {
   UPDATE_MAX_RETRIES,
   INDETERMINATE_ESCALATION_THRESHOLD,
   HARD_BLOCK_GRACE_MS,
+  LIVE_AUTO_CLOSE,
+  LIVE_CLOSE_MAX_ATTEMPTS,
+  LIVE_CLOSE_RESET_MS,
+  WINDOW_PROBE_TTL_MS,
   PREFLIGHT_HDMI_DEADLINE_MS,
   PREFLIGHT_PROCESS_DEADLINE_MS,
   PREFLIGHT_AGENT_DEADLINE_MS,

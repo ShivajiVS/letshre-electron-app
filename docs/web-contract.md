@@ -36,11 +36,6 @@ import { useEffect, useRef } from "react";
 
 // Codes that end the interview the first time (see the table below).
 const HARD_CODES = new Set([
-  "blocked_app",
-  "ai_tool",
-  "renamed_app",
-  "remote_session",
-  "virtual_machine",
   "agent_unreachable",
   "check_unverified",
   "window_minimize",
@@ -88,7 +83,9 @@ The real site keys everything on `KEY_BY_CODE` in `src/lib/electronViolations.js
   "event": "Blocked application running during interview: Zoom, Microsoft Teams",
   "severity": "high", // "high" | "medium"
   "count": 1, // times this event text has fired this session
-  "isHardBlock": true, // high severity, or count >= 2; always false for neverHardBlock codes
+  "isHardBlock": false, // high severity, or count >= 2; always false for neverHardBlock codes
+  "autoClose": true, // only when the app is closing what it found
+  "background": true, // only on a browser with no window: log it, don't strike
   "source": "electron",
   "timestamp": "2026-09-25T10:15:04.849Z",
   "sessionId": "sess_123", // what startProctoring was given; null before it
@@ -104,30 +101,32 @@ The real site keys everything on `KEY_BY_CODE` in `src/lib/electronViolations.js
 - For agent threats `event` is built from the code and the app names ("AI tool detected: parakeetai-desktop"). The agent's own detail can hold file paths, window titles and IP addresses, so it only goes to the local audit log.
 - The 15s cooldown and the escalation (`count`, `isHardBlock`) are per `event` text.
 - A site may treat a code as harder than `isHardBlock` says, never softer.
+- `autoClose: true`: the app is closing the app it found (`blocked_app`, and `ai_tool` / `renamed_app` when the agent gave a PID). It never asks for admin rights mid-interview and tries at most 3 times per incident (`src/detector/liveAppCloser.js`). Show "we closed it" copy, not "close it".
+- `background: true`: a `blocked_app` browser running with no window, which Windows starts on its own (Edge Startup Boost, Widgets, Search). It is closed too. Log it, never strike it.
 
 ## Codes
 
 From `src/shared/violationCodes.js`. "Never hard" codes are `STRIKE_CODES` there, and `neverHardBlock: true` in the contract.
 
-| Code                  | Meaning                                                                                                                                                | Treat as                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| `blocked_app`         | A blocklisted meeting, screen‑share, casting/remote or browser app is running. One violation per category, apps in `apps`                              | Hard                      |
-| `ai_tool`             | An AI assistant is running: on the blocklist (`category: "ai"`) or found by the agent (`"agent"`)                                                      | Hard                      |
-| `overlay`             | Agent: a transparent overlay window is over the screen                                                                                                 | Soft; hard if it persists |
-| `renamed_app`         | Agent: a blocked app is running under another name                                                                                                     | Hard                      |
-| `external_display`    | A second display is connected (HDMI, DisplayPort, USB‑C, wireless). Re‑sent every 15s while it stays connected                                         | Strike (never hard)       |
-| `mirrored_display`    | One display, but more physical monitors behind it ("Duplicate these displays"). Re‑sent every 15s while it stays                                       | Strike (never hard)       |
-| `remote_session`      | Agent: the computer is being used through remote desktop                                                                                               | Hard                      |
-| `virtual_machine`     | Agent: the computer is a virtual machine                                                                                                               | Hard                      |
-| `virtual_camera`      | Agent: a virtual camera (OBS Virtual Camera, ManyCam, …) is feeding video; installed alone doesn't count                                               | Soft; hard on repeat      |
-| `suspicious_activity` | Any other agent finding (window titles, modules, network, automation, virtual audio), or an event without its own code (deep‑link swap)                | Follow `isHardBlock`      |
-| `agent_unreachable`   | The security agent didn't answer, or couldn't finish its checks, 3 times in a row: it may have been killed                                             | Hard                      |
-| `check_unverified`    | The display (`hdmi`) or process (`null`) check couldn't answer 3 times in a row                                                                        | Hard                      |
-| `window_minimize`     | The candidate tried to minimize the window (undone)                                                                                                    | Hard                      |
-| `fullscreen_exit`     | The candidate left fullscreen (undone)                                                                                                                 | Soft; hard on repeat      |
-| `close_attempt`       | The candidate opened the exit dialog and cancelled it                                                                                                  | Hard                      |
-| `focus_lost`          | Another app came to the front (Windows: its name is in `apps`). Electron brings the interview back; the site's own focus tracking already strikes this | Site decides (never hard) |
-| `virtual_desktop`     | Windows: the interview window is no longer on the current virtual desktop                                                                              | Site decides (never hard) |
+| Code                  | Meaning                                                                                                                                                                                                       | Treat as                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `blocked_app`         | A blocklisted meeting, screen‑share, casting/remote or browser app is running. One violation per category, apps in `apps`. Closed by the app; re‑sent every 15s while it stays. `background: true` → log only | Strike (never hard)       |
+| `ai_tool`             | An AI assistant is running: on the blocklist (`category: "ai"`) or found by the agent (`"agent"`). Closed by the app when it can; re‑sent every 15s while it stays                                            | Strike (never hard)       |
+| `overlay`             | Agent: a transparent overlay window is over the screen                                                                                                                                                        | Soft; hard if it persists |
+| `renamed_app`         | Agent: a blocked app is running under another name. Closed by the app when it can; re‑sent every 15s while it stays                                                                                           | Strike (never hard)       |
+| `external_display`    | A second display is connected (HDMI, DisplayPort, USB‑C, wireless). Re‑sent every 15s while it stays connected                                                                                                | Strike (never hard)       |
+| `mirrored_display`    | One display, but more physical monitors behind it ("Duplicate these displays"). Re‑sent every 15s while it stays                                                                                              | Strike (never hard)       |
+| `remote_session`      | Agent: the computer is being used through remote desktop. Re‑sent every 15s while it lasts                                                                                                                    | Strike (never hard)       |
+| `virtual_machine`     | Agent: the computer is a virtual machine. Re‑sent every 15s while it lasts                                                                                                                                    | Strike (never hard)       |
+| `virtual_camera`      | Agent: a virtual camera (OBS Virtual Camera, ManyCam, …) is feeding video; installed alone doesn't count                                                                                                      | Soft; hard on repeat      |
+| `suspicious_activity` | Any other agent finding (window titles, modules, network, automation, virtual audio), or an event without its own code (deep‑link swap)                                                                       | Follow `isHardBlock`      |
+| `agent_unreachable`   | The security agent didn't answer, or couldn't finish its checks, 3 times in a row: it may have been killed                                                                                                    | Hard                      |
+| `check_unverified`    | The display (`hdmi`) or process (`null`) check couldn't answer 3 times in a row                                                                                                                               | Hard                      |
+| `window_minimize`     | The candidate tried to minimize the window (undone)                                                                                                                                                           | Hard                      |
+| `fullscreen_exit`     | The candidate left fullscreen (undone)                                                                                                                                                                        | Soft; hard on repeat      |
+| `close_attempt`       | The candidate opened the exit dialog and cancelled it                                                                                                                                                         | Hard                      |
+| `focus_lost`          | Another app came to the front (Windows: its name is in `apps`). Electron brings the interview back; the site's own focus tracking already strikes this                                                        | Site decides (never hard) |
+| `virtual_desktop`     | Windows: the interview window is no longer on the current virtual desktop                                                                                                                                     | Site decides (never hard) |
 
 Every agent threat code in a scan is sent, not only the first. Threats sharing a code are one violation, with all their apps.
 

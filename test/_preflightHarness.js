@@ -13,6 +13,8 @@ const STUBBED = {
   agentClient: require.resolve("../src/detector/agentClient"),
   agentManager: require.resolve("../src/main/agentManager"),
   screenRecorder: require.resolve("../src/main/screenRecorder"),
+  processKiller: require.resolve("../src/main/processKiller"),
+  windowProbe: require.resolve("../src/detector/windowProbe"),
 };
 const ELECTRON = require.resolve("electron");
 
@@ -36,6 +38,12 @@ function defaults() {
     restarts: 0,
     invalidations: 0,
     recordingOffsetMs: null,
+    // Live close: every call is recorded, none touches a real process.
+    kills: [],
+    threatKills: [],
+    kill: async () => ({ outcome: "closed" }),
+    // image name → true (shows a window) | false (none) | null (can't tell)
+    windows: {},
   };
 }
 
@@ -90,6 +98,20 @@ function loadSystemChecks() {
     },
   });
   stub(STUBBED.screenRecorder, { getRecordingOffsetMs: () => fake.recordingOffsetMs });
+  stub(STUBBED.processKiller, {
+    killSingleProcess: (name) => {
+      fake.kills.push(name);
+      return fake.kill(name);
+    },
+    killThreatProcess: (pid, name, allowed) => {
+      fake.threatKills.push({ pid, name, allowed });
+      return fake.kill(name);
+    },
+  });
+  stub(STUBBED.windowProbe, {
+    hasVisibleWindow: async (name) => (name in fake.windows ? fake.windows[name] : true),
+    invalidateWindowProbe: () => {},
+  });
   stub(ELECTRON, { screen });
 
   delete require.cache[SYSTEM_CHECKS];

@@ -26,14 +26,24 @@ const CODE = Object.freeze({
 
 const ALL_CODES = new Set(Object.values(CODE));
 
-// Never hard blocks: the site decides. Extra displays are strikes on its own limit, and
-// leaving the window is already struck by the site's own focus tracking.
+// Never hard blocks: the site decides. Extra displays, blocked apps and the
+// agent's app findings are strikes on its own limit (the app closes what it can,
+// see liveAppCloser.js), and leaving the window is already struck by the site's
+// own focus tracking.
 const STRIKE_CODES = new Set([
+  CODE.BLOCKED_APP,
+  CODE.AI_TOOL,
+  CODE.RENAMED_APP,
+  CODE.REMOTE_SESSION,
+  CODE.VIRTUAL_MACHINE,
   CODE.EXTERNAL_DISPLAY,
   CODE.MIRRORED_DISPLAY,
   CODE.FOCUS_LOST,
   CODE.VIRTUAL_DESKTOP,
 ]);
+
+// Agent threats that are a process the app can close during the interview.
+const CLOSABLE_THREAT_CODES = new Set([CODE.AI_TOOL, CODE.RENAMED_APP]);
 
 // What the site and the backend are told about an agent threat. The agent's own
 // detail can hold file paths, window titles and IP addresses, so it stays local.
@@ -74,6 +84,10 @@ function isStrikeCode(code) {
   return STRIKE_CODES.has(code);
 }
 
+function isClosableThreatCode(code) {
+  return CLOSABLE_THREAT_CODES.has(code);
+}
+
 /**
  * @param {string} code - a threat's code
  * @param {string[]} [apps] - display names
@@ -91,5 +105,6 @@ module.exports = {
   codeForProcessCategory,
   isKnownCode,
   isStrikeCode,
+  isClosableThreatCode,
   threatEvent,
 };

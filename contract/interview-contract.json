@@ -1,18 +1,18 @@
 {
-  "version": 5,
+  "version": 6,
   "description": "What the desktop app and the interview site promise each other. Source of truth is the app repo; the site keeps a copy in src/contract/. See docs/web-contract.md.",
   "violationCodes": [
     {
       "code": "blocked_app",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "A blocklisted meeting, screen-share, casting/remote or browser app is running. One violation per category, apps in `apps`."
+      "treatAs": "strike",
+      "neverHardBlock": true,
+      "meaning": "A blocklisted meeting, screen-share, casting/remote or browser app is running. One violation per category, apps in `apps`. The app closes it (`autoClose`) and re-sends it every 15s while it stays. A browser with no window (`background: true`) was started by Windows: log it, never strike it."
     },
     {
       "code": "ai_tool",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "An AI assistant is running: on the blocklist (category \"ai\") or found by the agent (\"agent\")."
+      "treatAs": "strike",
+      "neverHardBlock": true,
+      "meaning": "An AI assistant is running: on the blocklist (category \"ai\") or found by the agent (\"agent\"). The app closes it when it can (`autoClose`) and re-sends it every 15s while it stays."
     },
     {
       "code": "overlay",
@@ -22,9 +22,9 @@
     },
     {
       "code": "renamed_app",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "Agent: a blocked app is running under another name."
+      "treatAs": "strike",
+      "neverHardBlock": true,
+      "meaning": "Agent: a blocked app is running under another name. The app closes it when it can (`autoClose`) and re-sends it every 15s while it stays."
     },
     {
       "code": "external_display",
@@ -40,15 +40,15 @@
     },
     {
       "code": "remote_session",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "Agent: the computer is being used through remote desktop."
+      "treatAs": "strike",
+      "neverHardBlock": true,
+      "meaning": "Agent: the computer is being used through remote desktop. Re-sent every 15s while it lasts."
     },
     {
       "code": "virtual_machine",
-      "treatAs": "hard",
-      "neverHardBlock": false,
-      "meaning": "Agent: the computer is a virtual machine."
+      "treatAs": "strike",
+      "neverHardBlock": true,
+      "meaning": "Agent: the computer is a virtual machine. Re-sent every 15s while it lasts."
     },
     {
       "code": "virtual_camera",
@@ -156,6 +156,8 @@
     "severity": "high | medium",
     "count": "number of times this event text fired this session",
     "isHardBlock": "boolean: severity high or count >= 2; always false when neverHardBlock",
+    "autoClose": "optional; true when the app is closing what it found (blocked_app, ai_tool, renamed_app)",
+    "background": "optional; true on a blocked_app browser with no window: log only, no strike",
     "source": "electron",
     "timestamp": "ISO 8601 UTC",
     "redelivered": "true only on a re-send"

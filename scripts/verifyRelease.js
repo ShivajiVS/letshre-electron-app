@@ -86,7 +86,12 @@ async function main() {
   }
 
   const releases = await listReleases(repo);
-  const release = releases.find((r) => r.tag_name === tag) || null;
+  const matching = releases.filter((r) => r.tag_name === tag);
+  if (matching.length > 1) {
+    const list = matching.map((r) => `${r.id} (${r.assets.length} asset(s))`).join(", ");
+    fail(`${matching.length} releases share tag ${tag}: ${list}. Delete all but one, then re-run.`);
+  }
+  const release = matching[0] || null;
   if (!release) {
     fail(`no release found for tag ${tag} — did electron-builder publish?`);
   }

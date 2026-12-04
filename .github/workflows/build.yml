@@ -223,6 +223,34 @@ jobs:
             exit 1
           }
 
+      # electron-builder uploads the installer and its blockmap in parallel, and
+      # when no release exists for the tag each upload creates its own draft.
+      # That split v1.4.8 across two drafts, one holding only the blockmap.
+      # Release Drafter usually creates the draft first, but only for the next
+      # patch version, so any skipped version raced. Create it here instead.
+      - name: Create the draft release if missing
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $api = "https://api.github.com/repos/${{ github.repository }}/releases"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+          $existing = @(Invoke-RestMethod -Uri "${api}?per_page=100" -Headers $headers |
+            Where-Object { $_.tag_name -eq $tag })
+          if ($existing.Count -gt 1) {
+            Write-Host "::error::$tag has $($existing.Count) releases (ids $($existing.id -join ', ')). Delete all but one, then re-run."
+            exit 1
+          }
+          if ($existing.Count -eq 1) {
+            Write-Host "Using the existing draft for $tag (id $($existing[0].id))."
+            exit 0
+          }
+          $body = @{ tag_name = $tag; name = $tag.Substring(1); draft = $true } | ConvertTo-Json
+          $created = Invoke-RestMethod -Method Post -Uri $api -Headers $headers -Body $body -ContentType "application/json"
+          Write-Host "Created draft $($created.id) for $tag."
+
       # The hosts have no built-in fallback, so the app reads them from a .env
       # shipped beside the executable. Without this the installer would launch
       # pointing at nothing.

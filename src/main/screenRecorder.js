@@ -70,6 +70,17 @@ let generation = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function _stringify(value) {
+  if (value === undefined || value === null) {
+    return "(empty)";
+  }
+  try {
+    return typeof value === "string" ? value : JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 async function _uploadWithRetry(uint8Array, index, targetUploadId = null) {
   for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
     const res = await authManager.uploadVideoChunk({
@@ -285,7 +296,9 @@ function _pollStatus() {
     }
     const res = await authManager.getVideoUploadStatus(uploadId);
     if (!res.ok) {
-      logger.warn("[recorder] status poll error:", res.error);
+      logger.warn(
+        `[recorder] status poll error (HTTP ${res.httpStatus ?? "n/a"}): ${res.error} — response: ${_stringify(res.raw)}`
+      );
       pollTimer = setTimeout(tick, POLL_INTERVAL_MS);
       return;
     }
@@ -296,7 +309,9 @@ function _pollStatus() {
       return;
     }
     if (st === "failed") {
-      logger.error("[recorder] backend merge failed");
+      logger.error(
+        `[recorder] backend merge failed — uploadId: ${uploadId} — response: ${_stringify(res.raw)}`
+      );
       _notifyProctoringError("Recording merge failed on server");
       return;
     }

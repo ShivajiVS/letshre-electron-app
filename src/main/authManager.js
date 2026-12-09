@@ -826,32 +826,39 @@ async function getVideoUploadStatus(uploadId) {
       headers: { Authorization: `Bearer ${session.accessToken}` },
     });
 
-  try {
-    const res = await doRequest();
+  // `raw` is the whole response body, so a failed merge can be logged with
+  // every field the backend sent rather than just `status`.
+  const toResult = (res) => {
     const data = res.data?.data || res.data || {};
-    return { ok: true, status: data.status || null, videoUrl: data.interview?.video_url || null };
+    return {
+      ok: true,
+      status: data.status || null,
+      videoUrl: data.interview?.video_url || null,
+      raw: res.data ?? null,
+    };
+  };
+  const toError = (err, fallback) => ({
+    ok: false,
+    error: err.response?.data?.message || err.message || fallback,
+    httpStatus: err.response?.status ?? null,
+    raw: err.response?.data ?? null,
+  });
+
+  try {
+    return toResult(await doRequest());
   } catch (err) {
     if (err.response?.status === 401) {
       const refreshed = await _refreshTokens();
       if (refreshed) {
         try {
-          const res2 = await doRequest();
-          const data2 = res2.data?.data || res2.data || {};
-          return {
-            ok: true,
-            status: data2.status || null,
-            videoUrl: data2.interview?.video_url || null,
-          };
+          return toResult(await doRequest());
         } catch (e2) {
-          return { ok: false, error: e2.response?.data?.message || e2.message };
+          return toError(e2, "Status check failed.");
         }
       }
       return { ok: false, error: "Session expired." };
     }
-    return {
-      ok: false,
-      error: err.response?.data?.message || err.message || "Status check failed.",
-    };
+    return toError(err, "Status check failed.");
   }
 }
 

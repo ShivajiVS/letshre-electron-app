@@ -23,6 +23,28 @@ const { agentSourceMatches, expectedAgentSource } = require("../shared/agentBuil
 const crypto = require("crypto");
 const AGENT_SECRET = crypto.randomBytes(16).toString("hex");
 
+// Dev only: SKIP_AGENT=1 never spawns the agent and answers every command with
+// a clean "nothing found" reply. Ignored in packaged builds.
+const SKIP_AGENT =
+  (/^(1|true)$/i.test(process.env.SKIP_AGENT || "") || process.argv.includes("--skip-agent")) &&
+  app?.isPackaged === false;
+
+function _fakeAgentReply(cmd) {
+  switch (cmd) {
+    case "ping":
+      return { alive: true };
+    case "status":
+    case "scan":
+      return { alive: true, threats: [], physical_monitors: 1, degraded: false };
+    case "lockdown_start":
+      return { active: true, keys_hooked: false, touchpad_locked: false };
+    case "lockdown_poll":
+      return { active: true, events: [] };
+    default:
+      return { ok: true };
+  }
+}
+
 function getAgentSecret() {
   return AGENT_SECRET;
 }
@@ -180,6 +202,9 @@ function onAgentEvent(type, listener) {
  * @returns {Promise<object|null>}
  */
 function sendAgentCommand(cmd, timeoutMs = AGENT_REQUEST_TIMEOUT_MS, args = undefined) {
+  if (SKIP_AGENT) {
+    return Promise.resolve(_fakeAgentReply(cmd));
+  }
   return new Promise((resolve) => {
     if (!agentProcess || !agentProcess.stdin || !agentProcess.stdin.writable) {
       return resolve(null);
@@ -290,6 +315,11 @@ function _markBlocked(err) {
 
 /** Spawns the agent, first clearing whatever instance it replaces. */
 async function spawnAgent() {
+  if (SKIP_AGENT) {
+    logger.warn("[agent] SKIP_AGENT=1 — agent not started (dev only)");
+    _markReady("SKIP_AGENT");
+    return;
+  }
   if (_spawning) {
     logger.warn("[agent] spawn already in progress — skipping duplicate");
     return;
@@ -430,7 +460,7 @@ async function _driveReadiness(timeoutMs) {
  * @returns {boolean}
  */
 function isAgentReady() {
-  return _isReady && !!agentProcess;
+  return _isReady && (SKIP_AGENT || !!agentProcess);
 }
 
 /**

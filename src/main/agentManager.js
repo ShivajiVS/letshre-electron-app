@@ -17,6 +17,7 @@ const {
   AGENT_RESPAWN_BASE_MS,
   AGENT_RESPAWN_MAX_MS,
   AGENT_STABLE_UPTIME_MS,
+  MINIMUM_SUPPORTED_CONTRACT_VERSION,
 } = require("../shared/constants");
 const { agentSourceMatches, expectedAgentSource } = require("../shared/agentBuild");
 
@@ -35,7 +36,16 @@ function _fakeAgentReply(cmd) {
       return { alive: true };
     case "status":
     case "scan":
-      return { alive: true, threats: [], physical_monitors: 1, degraded: false };
+      // Carries the fields mapAgent() requires, so the deep scan passes in dev.
+      return {
+        alive: true,
+        threats: [],
+        physical_monitors: 1,
+        degraded: false,
+        safe_to_proceed: true,
+        contract_version: MINIMUM_SUPPORTED_CONTRACT_VERSION,
+        source_sha: expectedAgentSource(),
+      };
     case "lockdown_start":
       return { active: true, keys_hooked: false, touchpad_locked: false };
     case "lockdown_poll":

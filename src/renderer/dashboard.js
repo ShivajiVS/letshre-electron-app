@@ -1,7 +1,7 @@
 /**
  * Dashboard controller. Fetches the candidate profile (name, photo, interview
  * attempts) from main via IPC — tokens never touch the renderer. Gates the
- * "Take interview" button on remaining attempts.
+ * "Take interview" button on a finished profile and on remaining attempts.
  */
 
 "use strict";
@@ -50,7 +50,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // these must be followed by the matching render*() call, never a direct
   // textContent/innerHTML write, or a locale switch would revert it.
   let firstName = null;
-  let noteState = "default"; // "default" | "exhausted" | "unavailable" | "timedOut" | "startFailed"
+  // "default" | "incompleteProfile" | "exhausted" | "unavailable" | "timedOut" | "startFailed"
+  let noteState = "default";
   const returnNote = new URLSearchParams(window.location.search).get("note");
   let attempts = null; // { remaining, max } once the tracker is visible
   let startState = "idle"; // "idle" | "starting"
@@ -64,6 +65,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function renderNote() {
     switch (noteState) {
+      case "incompleteProfile":
+        dashNote.textContent = tr(
+          "dashboard.profileIncomplete",
+          "Please complete your profile before you take the interview."
+        );
+        break;
       case "exhausted":
         dashNote.textContent = tr(
           "dashboard.attemptsExhausted",
@@ -192,6 +199,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
+  // Mirrors src/shared/candidateProfile.js (main refuses the start by the same
+  // rule): only is_profile: false blocks, never a missing field.
+  function isProfileIncomplete(data) {
+    return data?.is_profile === false;
+  }
+
+  let attemptsLeft = true;
+
+  function applyProfileGate(incomplete) {
+    if (incomplete) {
+      takeBtn.disabled = true;
+      setNoteState("incompleteProfile");
+    } else if (noteState === "incompleteProfile") {
+      takeBtn.disabled = !attemptsLeft;
+      setNoteState(attemptsLeft ? "default" : "exhausted");
+    }
+  }
+
   // Populate topbar immediately from session data (no network wait)
   const displayNameFallback = sessionUser.name || sessionUser.email || "User";
   firstName = String(displayNameFallback).trim().split(/\s+/)[0];
@@ -282,9 +307,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     if (remaining <= 0) {
+      attemptsLeft = false;
       takeBtn.disabled = true;
       setNoteState("exhausted");
     }
+
+    // After the attempts note: a profile to finish is what to do first.
+    applyProfileGate(isProfileIncomplete(profile));
   } else {
     // Profile fetch failed — clear skeletons with session data
     profileName.textContent = displayNameFallback;
@@ -293,12 +322,41 @@ document.addEventListener("DOMContentLoaded", async () => {
     profileInitials.textContent = initials(displayNameFallback);
   }
 
-  if (returnNote === "exhausted") {
+  // A fresh profile outranks the note main sent back with: the candidate may
+  // have finished it since.
+  if (returnNote === "incompleteProfile") {
+    if (!profile) {
+      applyProfileGate(true);
+    }
+  } else if (returnNote === "exhausted") {
+    attemptsLeft = false;
     takeBtn.disabled = true;
-    setNoteState("exhausted");
+    if (noteState !== "incompleteProfile") {
+      setNoteState("exhausted");
+    }
   } else if (returnNote === "startFailed" && noteState === "default") {
     setNoteState("startFailed");
   }
+
+  // A candidate finishing their profile in the browser comes back to this
+  // window: look again, so the button opens without restarting the app.
+  let recheckingProfile = false;
+  window.addEventListener("focus", async () => {
+    if (noteState !== "incompleteProfile" || recheckingProfile) {
+      return;
+    }
+    recheckingProfile = true;
+    try {
+      const res = await window.electronAPI?.getCandidateProfile?.();
+      if (res?.success && res.data && noteState === "incompleteProfile") {
+        applyProfileGate(isProfileIncomplete(res.data));
+      }
+    } catch {
+      /* keep it blocked; the next focus tries again */
+    } finally {
+      recheckingProfile = false;
+    }
+  });
 
   // ── Take interview
   const takeBtnHTML = takeBtn.innerHTML; // capture original markup for restore

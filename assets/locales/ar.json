@@ -51,6 +51,7 @@
     "attemptsUsed": "المحاولات المستخدمة",
     "attemptsRemaining": "متبقٍ {remaining} من {max}",
     "attemptsExhausted": "لقد استخدمت جميع محاولات المقابلة الخاصة بك. تواصل مع الدعم إذا كنت بحاجة إلى المزيد.",
+    "profileIncomplete": "يرجى إكمال ملفك الشخصي قبل إجراء المقابلة.",
     "takeInterview": "إجراء المقابلة",
     "starting": "جارٍ البدء…",
     "securityNote": "يتم إجراء فحص أمني قبل بدء المقابلة.",

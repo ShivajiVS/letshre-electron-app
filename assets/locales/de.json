@@ -51,6 +51,7 @@
     "attemptsUsed": "Verwendete Versuche",
     "attemptsRemaining": "{remaining} von {max} verbleibend",
     "attemptsExhausted": "Sie haben alle Ihre Interviewversuche aufgebraucht. Wenden Sie sich an den Support, wenn Sie weitere benötigen.",
+    "profileIncomplete": "Bitte vervollständigen Sie Ihr Profil, bevor Sie das Interview beginnen.",
     "takeInterview": "Interview starten",
     "starting": "Wird gestartet…",
     "securityNote": "Vor Beginn des Interviews wird eine Sicherheitsprüfung durchgeführt.",

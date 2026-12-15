@@ -51,6 +51,7 @@
     "attemptsUsed": "Tentatives utilisées",
     "attemptsRemaining": "{remaining} sur {max} restantes",
     "attemptsExhausted": "Vous avez utilisé toutes vos tentatives d'entretien. Contactez le support si vous en avez besoin de plus.",
+    "profileIncomplete": "Veuillez compléter votre profil avant de passer l'entretien.",
     "takeInterview": "Passer l'entretien",
     "starting": "Démarrage…",
     "securityNote": "Une vérification de sécurité est effectuée avant le début de l'entretien.",

@@ -51,6 +51,7 @@
     "attemptsUsed": "Percobaan yang digunakan",
     "attemptsRemaining": "{remaining} dari {max} tersisa",
     "attemptsExhausted": "Anda telah menggunakan semua percobaan wawancara Anda. Hubungi dukungan jika Anda memerlukan lebih banyak.",
+    "profileIncomplete": "Lengkapi profil Anda sebelum mengikuti wawancara.",
     "takeInterview": "Ikuti wawancara",
     "starting": "Memulai…",
     "securityNote": "Pemeriksaan keamanan dijalankan sebelum wawancara dimulai.",

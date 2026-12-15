@@ -51,6 +51,7 @@
     "attemptsUsed": "Tentativi utilizzati",
     "attemptsRemaining": "{remaining} su {max} rimanenti",
     "attemptsExhausted": "Hai utilizzato tutti i tuoi tentativi di colloquio. Contatta l'assistenza se ne hai bisogno di altri.",
+    "profileIncomplete": "Completa il tuo profilo prima di sostenere il colloquio.",
     "takeInterview": "Sostieni il colloquio",
     "starting": "Avvio…",
     "securityNote": "Prima dell'inizio del colloquio viene eseguito un controllo di sicurezza.",

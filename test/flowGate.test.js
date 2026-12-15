@@ -504,6 +504,38 @@ test("Start Interview stays on the dashboard when no attempts are left", async (
   }
 });
 
+test("Start Interview stays on the dashboard until the profile is complete", async () => {
+  const g = load();
+  g.profile = { success: true, data: { is_profile: false, interview_attempts_remaining: 2 } };
+  await g.call(IPC.START_INTERVIEW);
+  assert.deepStrictEqual(
+    g.calls.find((c) => c[0] === "loadDashboard"),
+    ["loadDashboard", "incompleteProfile"]
+  );
+  assert.ok(!g.names().includes("loadSecurityCheck"));
+  assert.ok(!g.names().includes("setInterviewSession"));
+
+  // A profile to finish is named before spent attempts: it's what to do first.
+  const both = load();
+  both.profile = { success: true, data: { is_profile: false, interview_attempts_remaining: 0 } };
+  await both.call(IPC.START_INTERVIEW);
+  assert.deepStrictEqual(
+    both.calls.find((c) => c[0] === "loadDashboard"),
+    ["loadDashboard", "incompleteProfile"]
+  );
+
+  for (const profile of [
+    { success: true, data: { is_profile: true, interview_attempts_remaining: 1 } },
+    { success: true, data: { interview_attempts_remaining: 1 } },
+    { success: false },
+  ]) {
+    const next = load();
+    next.profile = profile;
+    await next.call(IPC.START_INTERVIEW);
+    assert.ok(next.names().includes("loadSecurityCheck"), JSON.stringify(profile));
+  }
+});
+
 test("the site can back out of an interview that never started, in order", async () => {
   const g = load();
   g.active = true;

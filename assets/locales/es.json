@@ -51,6 +51,7 @@
     "attemptsUsed": "Intentos usados",
     "attemptsRemaining": "{remaining} de {max} restantes",
     "attemptsExhausted": "Has usado todos tus intentos de entrevista. Contacta con soporte si necesitas más.",
+    "profileIncomplete": "Completa tu perfil antes de realizar la entrevista.",
     "takeInterview": "Realizar entrevista",
     "starting": "Iniciando…",
     "securityNote": "Se realiza una verificación de seguridad antes de comenzar la entrevista.",

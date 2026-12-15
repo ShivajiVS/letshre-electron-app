@@ -55,6 +55,7 @@ const localeManager = require("./localeManager");
 const startDetection = require("../detector/systemChecks");
 const flowGuard = require("./flowGuard");
 const { languageStepShown } = require("../shared/flowSteps");
+const { isProfileIncomplete } = require("../shared/candidateProfile");
 const screenRecorder = require("./screenRecorder");
 const backendOutbox = require("./backendOutbox");
 const blocklistPolicy = require("./blocklistPolicy");
@@ -165,10 +166,13 @@ function remainingAttempts(profile) {
 }
 
 /**
- * A slow or failed profile fetch lets the candidate through; the site refuses a
- * spent attempt anyway. Kept under the dashboard button's 6s restore.
+ * Why the interview can't start, or null when it can. An unfinished profile
+ * comes first: it's what the candidate can fix now. A slow or failed profile
+ * fetch lets the candidate through; the site refuses a spent attempt anyway.
+ * Kept under the dashboard button's 6s restore.
+ * @returns {Promise<"incompleteProfile"|"exhausted"|null>}
  */
-async function _attemptsExhausted() {
+async function _startBlockReason() {
   let timer;
   try {
     const res = await Promise.race([
@@ -177,11 +181,17 @@ async function _attemptsExhausted() {
         timer = setTimeout(resolve, ATTEMPTS_CHECK_MS, null);
       }),
     ]);
-    const remaining = res?.success ? remainingAttempts(res.data) : null;
-    return remaining !== null && remaining <= 0;
+    if (!res?.success) {
+      return null;
+    }
+    if (isProfileIncomplete(res.data)) {
+      return "incompleteProfile";
+    }
+    const remaining = remainingAttempts(res.data);
+    return remaining !== null && remaining <= 0 ? "exhausted" : null;
   } catch (err) {
-    logger.warn("[ipc] attempts check failed:", err.message);
-    return false;
+    logger.warn("[ipc] start check failed:", err.message);
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -404,9 +414,10 @@ function registerIpcHandlers() {
       logger.warn("[ipc] start-interview rejected — not authenticated");
       return;
     }
-    if (await _attemptsExhausted()) {
-      logger.warn("[ipc] start-interview rejected — no attempts left");
-      loadDashboard("exhausted");
+    const blocked = await _startBlockReason();
+    if (blocked) {
+      logger.warn(`[ipc] start-interview rejected — ${blocked}`);
+      loadDashboard(blocked);
       return;
     }
     // Read again: the profile fetch may have refreshed them.

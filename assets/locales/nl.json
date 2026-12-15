@@ -51,6 +51,7 @@
     "attemptsUsed": "Gebruikte pogingen",
     "attemptsRemaining": "{remaining} van {max} resterend",
     "attemptsExhausted": "Je hebt al je sollicitatiegesprekpogingen gebruikt. Neem contact op met support als je er meer nodig hebt.",
+    "profileIncomplete": "Vul je profiel aan voordat je het interview doet.",
     "takeInterview": "Gesprek starten",
     "starting": "Starten…",
     "securityNote": "Voordat het gesprek begint, wordt een beveiligingscontrole uitgevoerd.",

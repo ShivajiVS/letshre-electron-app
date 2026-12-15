@@ -51,6 +51,7 @@
     "attemptsUsed": "Attempts used",
     "attemptsRemaining": "{remaining} of {max} remaining",
     "attemptsExhausted": "You've used all your interview attempts. Contact support if you need more.",
+    "profileIncomplete": "Please complete your profile before you take the interview.",
     "takeInterview": "Take interview",
     "starting": "Starting…",
     "securityNote": "A security check runs before the interview begins.",

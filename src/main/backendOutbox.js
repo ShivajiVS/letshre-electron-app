@@ -7,6 +7,9 @@
  *     and sent by the app only if the interview window closes first or the app
  *     is relaunched with it still pending.
  *
+ * An auto-submit may carry the question's recorded answer as `audio_file`; if
+ * the backend refuses that, it is sent again without it.
+ *
  * Main-process requests survive the window closing and need no CORS. Unsent
  * items are kept on disk (reportStore) and retried with backoff, including
  * after a relaunch. The backend accepts one log batch per interview, so the
@@ -36,6 +39,15 @@ const RETRY_MAX_MS = 60000;
 const LOG_TIMEOUT_MS = 60000;
 // Scoring runs inside the auto-submit request, so it gets longer than the log.
 const SUBMIT_TIMEOUT_MS = 90000;
+// A recorded answer also needs time to upload, at no less than 64 KB/s.
+const UPLOAD_BYTES_PER_MS = 64;
+// The data URL the site also posts to answer/.
+const AUDIO_DATA_URL = /^data:audio\/[^,]{1,100};base64,/;
+const MAX_AUDIO_CHARS = 15 * 1024 * 1024;
+// Only the newest submits keep audio, so the queue file stays bounded.
+const MAX_AUDIO_ITEMS = 3;
+// Statuses that can mean the audio itself was the problem.
+const AUDIO_REFUSALS = [400, 413, 415, 422];
 
 const ID_MAX = 100;
 
@@ -73,6 +85,21 @@ function _mainToken() {
   }
 }
 
+function _audio(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const ok =
+    typeof value === "string" && value.length <= MAX_AUDIO_CHARS && AUDIO_DATA_URL.test(value);
+  if (!ok) {
+    logger.warn(
+      `[outbox] audio refused (${value.length ?? 0} chars), holding the submit without it`
+    );
+    return null;
+  }
+  return value;
+}
+
 function _save() {
   reportStore.save(items);
 }
@@ -81,6 +108,10 @@ function _trim() {
   if (items.length > MAX_ITEMS) {
     const dropped = items.splice(0, items.length - MAX_ITEMS);
     logger.warn(`[outbox] queue full, dropped ${dropped.length} oldest item(s)`);
+  }
+  for (const item of items.filter((i) => i.body.audio_file).slice(0, -MAX_AUDIO_ITEMS)) {
+    delete item.body.audio_file;
+    logger.warn(`[outbox] dropped the audio of an older submit (${item.key})`);
   }
 }
 
@@ -135,7 +166,11 @@ function queueProctoringLog(batch, token) {
  * The site started an auto-submit. Held, not sent: the site is sending it and
  * a second copy would race it. Sent only once the window closes or the app
  * restarts without the site having settled it.
- * @param {{ interviewId: string, sessionId: string, reason?: string, answer?: string }} submit
+ * A recorded answer replaces the typed one. Handing the same question over
+ * again without it (a reloaded page) keeps the audio already held.
+ * @param {{ interviewId: string, sessionId: string, reason?: string, answer?: string,
+ *   audioFile?: string, questionNumber?: number }} submit - questionNumber
+ *   comes with audio questions only
  * @param {string} [token]
  * @returns {{ ok: boolean, error?: string }}
  */
@@ -149,19 +184,30 @@ function holdSubmit(submit, token) {
   if (typeof submit.reason === "string" && submit.reason) {
     body.reason = submit.reason.slice(0, 64);
   }
-  if (typeof submit.answer === "string" && submit.answer.trim()) {
+  const key = `submit:${sessionId}`;
+  const question = Number.isInteger(submit.questionNumber) ? submit.questionNumber : null;
+  const held = items.find((item) => item.key === key);
+  const audio =
+    _audio(submit.audioFile) ??
+    (question !== null && held?.question === question ? held.body.audio_file : null);
+  if (audio) {
+    body.audio_file = audio;
+  } else if (typeof submit.answer === "string" && submit.answer.trim()) {
     body.answer = submit.answer.slice(0, 100000);
   }
   _put({
     id: crypto.randomUUID(),
     kind: KIND.AUTO_SUBMIT,
-    key: `submit:${sessionId}`,
+    key,
+    question,
     body,
     token: _token(token),
     held: true,
     queuedAt: Date.now(),
   });
-  logger.info(`[outbox] auto-submit held for session ${sessionId} (${body.reason || "no reason"})`);
+  logger.info(
+    `[outbox] auto-submit held for session ${sessionId} (${body.reason || "no reason"}${audio ? ", with audio" : ""})`
+  );
   return { ok: true };
 }
 
@@ -218,6 +264,10 @@ function restore() {
   return saved.length;
 }
 
+function _submitTimeout(body) {
+  return SUBMIT_TIMEOUT_MS + Math.ceil((body.audio_file?.length ?? 0) / UPLOAD_BYTES_PER_MS);
+}
+
 /**
  * One attempt for one item.
  * @returns {Promise<"sent"|"retry"|"drop">}
@@ -234,7 +284,7 @@ async function _post(item) {
       item.body,
       {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        timeout: isLog ? LOG_TIMEOUT_MS : SUBMIT_TIMEOUT_MS,
+        timeout: isLog ? LOG_TIMEOUT_MS : _submitTimeout(item.body),
         maxBodyLength: Infinity,
         maxContentLength: Infinity,
       }
@@ -246,6 +296,13 @@ async function _post(item) {
     if (status === 401 && item.token) {
       // The site's token expired with the page; the app's own may still be good.
       item.token = null;
+      _save();
+      return "retry";
+    }
+    // Better the interview submitted without the recording than not at all.
+    if (item.body.audio_file && AUDIO_REFUSALS.includes(status)) {
+      logger.warn(`[outbox] auto-submit with audio refused (${status}), retrying without it`);
+      delete item.body.audio_file;
       _save();
       return "retry";
     }

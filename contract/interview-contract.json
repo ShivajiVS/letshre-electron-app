@@ -295,7 +295,7 @@
         "channel": "push-proctoring-error"
       }
     ],
-    "backendHandover": "Since v5 the app delivers what must reach the backend even if the page dies. submitProctoringLog(batch) takes the one proctoring log batch exactly as it would be POSTed to proctoring/log/; on { ok: true } the site must not send it itself (the backend keeps one batch per interview). submitPending({ interviewId, sessionId, reason, answer }) is called when an auto-submit starts and submitSettled(sessionId) when it succeeds; the app sends the held auto_submit/force/ only if the interview window closes or the app restarts first."
+    "backendHandover": "Since v5 the app delivers what must reach the backend even if the page dies. submitProctoringLog(batch) takes the one proctoring log batch exactly as it would be POSTed to proctoring/log/; on { ok: true } the site must not send it itself (the backend keeps one batch per interview). submitPending({ interviewId, sessionId, reason, answer, audioFile, questionNumber }) is called when an auto-submit starts and submitSettled(sessionId) when it succeeds; the app sends the held auto_submit/force/ only if the interview window closes or the app restarts first. On an audio question the site sends questionNumber, calls submitPending at once and again with audioFile (a data:audio/...;base64 URL, sent as audio_file in place of answer) once the recording is read."
   },
   "sessionStorage": {
     "set": [

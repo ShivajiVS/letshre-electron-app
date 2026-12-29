@@ -666,7 +666,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   /**
    * An auto-submit has started. The app holds a copy and sends it only if the
    * window closes, or the app restarts, before submitSettled.
-   * @param {{ interviewId: string, sessionId: string, reason?: string, answer?: string }} submit
+   * @param {{ interviewId: string, sessionId: string, reason?: string, answer?: string,
+   *   audioFile?: string, questionNumber?: number }} submit - audioFile is an
+   *   audio question's recording as a data URL, sent in place of answer
    * @param {string} [token]
    */
   submitPending: (submit, token) => safeSend(IPC.SUBMIT_PENDING, { submit, token }),

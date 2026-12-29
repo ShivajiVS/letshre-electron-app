@@ -182,11 +182,16 @@ const { ok } = await window.electronAPI.submitProctoringLog(batch, sessionStorag
 An auto-submit is sent by the site, but the app keeps a copy in case the page can't finish:
 
 ```js
-window.electronAPI.submitPending({ interviewId, sessionId, reason, answer }, token); // before the request
+window.electronAPI.submitPending(
+  { interviewId, sessionId, reason, answer, audioFile, questionNumber },
+  token
+); // before the request
 window.electronAPI.submitSettled(sessionId); // after it succeeds
 ```
 
 The app sends its copy to `auto_submit/force/` only if the interview window closes, or the app restarts, before `submitSettled`. While the page is open it never races the site's own request.
+
+On an audio question the site passes `questionNumber`, calls `submitPending` at once, and calls it again with `audioFile` once the recording is read. `audioFile` is a `data:audio/…;base64,` URL of at most 15 MB; the app posts it as `audio_file` in place of `answer`, and drops anything else in that field without refusing the submit. A later call for the same question without `audioFile` keeps the audio already held. If the backend answers 400, 413, 415 or 422 to a submit with audio, the app sends it once more without.
 
 ## Recording failures
 

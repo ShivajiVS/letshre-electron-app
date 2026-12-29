@@ -57,6 +57,7 @@ let outbox;
 let store;
 let dir;
 let posts;
+let timeouts;
 let respond;
 
 function load() {
@@ -75,8 +76,10 @@ beforeEach(() => {
   mainToken = "main-token";
   posts = [];
   respond = async () => ({ data: {} });
+  timeouts = [];
   mock.method(axios, "post", async (url, body, config) => {
-    posts.push({ url, body, auth: config.headers.Authorization });
+    timeouts.push(config.timeout);
+    posts.push({ url, body: structuredClone(body), auth: config.headers.Authorization });
     return respond(url, body);
   });
   load();
@@ -277,6 +280,145 @@ test("an auto-submit without ids is refused", () => {
     error: "invalid submit",
   });
   assert.deepStrictEqual(outbox._internal.items(), []);
+});
+
+// ─── Recorded answer ─────────────────────────────────────────────────────────
+
+const AUDIO = `data:audio/webm;codecs=opus;base64,${"A".repeat(6400)}`;
+const spoken = {
+  interviewId: "int-9",
+  sessionId: "sess-1",
+  reason: "time_expired",
+  audioFile: AUDIO,
+  questionNumber: 2,
+};
+
+const release = async () => {
+  outbox.releaseHeld("interview window closed");
+  await settle();
+};
+
+test("a recorded answer goes as audio_file, never with answer", async () => {
+  outbox.holdSubmit({ ...spoken, answer: "stale draft" }, "site-token");
+  await release();
+
+  assert.deepStrictEqual(posts[0].body, {
+    interview_id: "int-9",
+    session_id: "sess-1",
+    reason: "time_expired",
+    audio_file: AUDIO,
+  });
+});
+
+test("audio gets longer to upload", async () => {
+  outbox.holdSubmit(spoken);
+  await release();
+  assert.strictEqual(timeouts[0], 90000 + Math.ceil(AUDIO.length / 64));
+});
+
+test("audio that isn't a data URL or is too big is left out, not the submit", async () => {
+  const huge = `data:audio/webm;base64,${"A".repeat(15 * 1024 * 1024)}`;
+  for (const audioFile of ["hello", "data:text/html;base64,AAAA", 42, {}, huge]) {
+    assert.deepStrictEqual(outbox.holdSubmit({ ...spoken, audioFile, answer: "typed" }), {
+      ok: true,
+    });
+    const [item] = outbox._internal.items();
+    assert.strictEqual(item.body.audio_file, undefined);
+    assert.strictEqual(item.body.answer, "typed");
+    outbox.settleSubmit("sess-1");
+  }
+});
+
+test("handing the same question over again without audio keeps it", async () => {
+  outbox.holdSubmit(spoken);
+  outbox.holdSubmit({ ...spoken, audioFile: undefined, reason: "resumed" });
+
+  const [item] = outbox._internal.items();
+  assert.strictEqual(item.body.audio_file, AUDIO);
+  assert.strictEqual(item.body.reason, "resumed");
+});
+
+test("a later question never inherits the audio", async () => {
+  for (const later of [{ answer: "typed" }, {}, { questionNumber: 3 }]) {
+    outbox.holdSubmit(spoken);
+    outbox.holdSubmit({ interviewId: "int-9", sessionId: "sess-1", ...later });
+    assert.strictEqual(outbox._internal.items()[0].body.audio_file, undefined);
+  }
+});
+
+test("newer audio replaces the held one", async () => {
+  const retake = "data:audio/mp4;base64,BBBB";
+  outbox.holdSubmit(spoken);
+  outbox.holdSubmit({ ...spoken, audioFile: retake });
+  assert.strictEqual(outbox._internal.items()[0].body.audio_file, retake);
+});
+
+for (const status of [400, 413, 415, 422]) {
+  test(`a ${status} on audio submits again without it`, async () => {
+    respond = async () => {
+      if (posts.length === 1) {
+        throw httpError(status);
+      }
+      return { data: {} };
+    };
+    outbox.holdSubmit(spoken);
+    await release();
+    mock.timers.tick(2000);
+    await settle();
+
+    assert.strictEqual(posts.length, 2);
+    assert.strictEqual(posts[1].body.audio_file, undefined);
+    assert.deepStrictEqual(outbox._internal.items(), []);
+  });
+}
+
+test("refused with and without audio, the submit is dropped", async () => {
+  respond = async () => {
+    throw httpError(400);
+  };
+  outbox.holdSubmit(spoken);
+  await release();
+  mock.timers.tick(2000);
+  await settle();
+
+  assert.strictEqual(posts.length, 2);
+  assert.deepStrictEqual(outbox._internal.items(), []);
+});
+
+test("a server error retries with the audio", async () => {
+  respond = async () => {
+    throw httpError(503);
+  };
+  outbox.holdSubmit(spoken);
+  await release();
+  mock.timers.tick(2000);
+  await settle();
+
+  assert.strictEqual(posts.length, 2);
+  assert.strictEqual(posts[1].body.audio_file, AUDIO);
+});
+
+test("only the newest three held submits keep their audio", () => {
+  for (const n of [1, 2, 3, 4, 5]) {
+    outbox.holdSubmit({ ...spoken, sessionId: `sess-${n}` });
+  }
+  assert.deepStrictEqual(
+    outbox._internal.items().map((item) => Boolean(item.body.audio_file)),
+    [false, false, true, true, true]
+  );
+});
+
+test("held audio is unreadable at rest and survives a relaunch", async () => {
+  outbox.holdSubmit(spoken, "site-token");
+  const raw = fs.readFileSync(path.join(dir, store.FILE_NAME));
+  assert.ok(!raw.includes(Buffer.from("data:audio")));
+
+  outbox._internal.reset();
+  load();
+  outbox.restore();
+  await settle();
+
+  assert.strictEqual(posts[0].body.audio_file, AUDIO);
 });
 
 // ─── Restart ─────────────────────────────────────────────────────────────────
